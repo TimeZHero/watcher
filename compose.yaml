@@ -1,0 +1,107 @@
+services:
+    app:
+        build:
+            dockerfile: Dockerfile
+            target: development
+            args:
+                USER: 'sail'
+                WWWUSER: '${WWWUSER:-1000}'
+        restart: unless-stopped
+        extra_hosts:
+            - 'host.docker.internal:host-gateway'
+        environment:
+            LARAVEL_SAIL: 1
+            APP_ENV: '${APP_ENV:-local}'
+            APP_URL: 'https://${COMPOSE_PROJECT_NAME}.localhost'
+            VITE_DEV_SERVER_URL: 'https://vite.${COMPOSE_PROJECT_NAME}.localhost'
+            DATABASE_URL: 'postgres://sail:password@database/laravel'
+            CACHE_STORE: 'redis'
+            REDIS_URL: 'redis://cache:6379'
+            MAIL_MAILER: 'smtp'
+            MAIL_HOST: 'mail.internal'
+            MAIL_PORT: '1025'
+        volumes:
+            - '.:/app'
+            # Read-only: container scripts must not plant git hooks that run on the host
+            - './.git:/app/.git:ro'
+            # Linux build output and crates stay out of the macOS bind mount
+            - 'sail-target:/app/target'
+            - 'sail-cargo-registry:/usr/local/cargo/registry'
+        labels:
+            caddy: '${COMPOSE_PROJECT_NAME}.localhost'
+            caddy.reverse_proxy: '{{upstreams 8080}}'
+            caddy_1: 'vite.${COMPOSE_PROJECT_NAME}.localhost'
+            caddy_1.reverse_proxy: '{{upstreams 5173}}'
+        networks:
+            - sail
+            - caddy
+        depends_on:
+            database:
+                condition: service_healthy
+            cache:
+                condition: service_healthy
+            mail:
+                condition: service_started
+    database:
+        image: 'postgres:18-alpine'
+        environment:
+            POSTGRES_DB: 'laravel'
+            POSTGRES_USER: 'sail'
+            POSTGRES_PASSWORD: 'password'
+        volumes:
+            - 'sail-database:/var/lib/postgresql'
+        networks:
+            - sail
+        healthcheck:
+            test:
+                - CMD
+                - pg_isready
+                - '-q'
+                - '-d'
+                - laravel
+                - '-U'
+                - sail
+            interval: 5s
+            retries: 12
+            timeout: 5s
+    cache:
+        image: 'valkey/valkey:9'
+        volumes:
+            - 'sail-cache:/data'
+        networks:
+            - sail
+        healthcheck:
+            test:
+                - CMD
+                - valkey-cli
+                - ping
+            interval: 5s
+            retries: 12
+            timeout: 5s
+    mail:
+        image: 'axllent/mailpit:latest'
+        labels:
+            caddy: 'mail.${COMPOSE_PROJECT_NAME}.localhost'
+            caddy.reverse_proxy: '{{upstreams 8025}}'
+        networks:
+            sail:
+                aliases:
+                    # The bare service name also resolves on the shared caddy network, across projects
+                    - mail.internal
+            caddy:
+networks:
+    sail:
+        driver: bridge
+    caddy:
+        external: true
+volumes:
+    sail-target:
+        driver: local
+    # One crate cache per machine: a copied project downloads nothing, and `down -v` cannot delete it
+    sail-cargo-registry:
+        name: cargo-registry
+        external: true
+    sail-database:
+        driver: local
+    sail-cache:
+        driver: local

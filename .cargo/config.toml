@@ -1,0 +1,5 @@
+include = [{ path = "config.local.toml", optional = true }]
+
+# Needs Cargo 1.100+: older versions ignore it. Versions already in Cargo.lock are exempt
+[registry]
+global-min-publish-age = "1 days"
