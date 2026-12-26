@@ -1,17 +1,82 @@
 use laravel::db::seeder;
-use laravel::model::create;
+use laravel::model::{create, update};
+use laravel::prelude::*;
 
-use crate::models::User;
+use crate::models::{Entry, Feed};
+
+const DISCARD_PRERELEASES: &str = "// Skip release candidates, betas and alphas\n!entry.prerelease\n";
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
-    // User::factory().count(10).create().await?;
-
-    create!(User::factory() {
-        name: "Test User",
-        email: "test@example.com",
+    let releases = feed(
+        "https://api.github.com/repos/laravel/rust/releases",
+        "laravel/rust releases",
+        None,
+        None,
+    )
+    .await?;
+    let news = feed("https://example.com/news.xml", "Example news", None, None).await?;
+    feed(
+        "https://api.github.com/repos/laravel/framework/releases",
+        "laravel/framework releases",
+        Some(DISCARD_PRERELEASES),
+        None,
+    )
+    .await?;
+    feed(
+        "https://github.com/laravel/rust/releases.atom",
+        "laravel/rust tags",
+        None,
+        None,
+    )
+    .await?;
+    let mut paused = feed("https://blog.rust-lang.org/feed.xml", "Rust Blog (paused)", None, None).await?;
+    update!(paused {
+        paused_at: laravel::now()
     })
     .await?;
+    feed(
+        "https://example.invalid/feed.xml",
+        "Unreachable feed",
+        None,
+        Some("The address could not be reached."),
+    )
+    .await?;
+
+    entry(&releases, "seed-unread", "Seeded unread entry", false).await?;
+    entry(&releases, "seed-read", "Seeded read entry", true).await?;
+    entry(&news, "seed-news", "Seeded entry with formatted content", false).await?;
 
     Ok(())
+}
+
+async fn feed(url: &str, title: &str, script: Option<&str>, last_error: Option<&str>) -> laravel::Result<Feed> {
+    Feed::first_or_create(
+        Feed::url.eq(url),
+        create!(Feed {
+            title,
+            script: script.map(str::to_owned),
+            last_error: last_error.map(str::to_owned),
+            ..
+        }),
+    )
+    .await
+}
+
+async fn entry(feed: &Feed, guid: &str, title: &str, is_read: bool) -> laravel::Result<Entry> {
+    Entry::first_or_create(
+        Entry::feed_id.eq(feed.id) & Entry::guid.eq(guid),
+        create!(Entry {
+            title,
+            url: feed.url.clone(),
+            author: "Seeder".to_owned(),
+            content:
+                "<p>Seeded content with <strong>formatting</strong> and a <a href=\"https://laravel.com\">link</a>.</p>"
+                    .to_owned(),
+            published_at: laravel::now().minus(1.days()),
+            read_at: is_read.then(laravel::now),
+            ..
+        }),
+    )
+    .await
 }

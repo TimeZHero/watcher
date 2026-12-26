@@ -1,0 +1,38 @@
+use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::time::Timestamp;
+
+use crate::models::Entry;
+
+#[model]
+pub struct Feed {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub site_url: Option<String>,
+    /// Rhai source run on every fetched entry; see `support::feed_script`.
+    pub script: Option<String>,
+    pub last_fetched_at: Option<Timestamp>,
+    pub last_error: Option<String>,
+    /// Set while the owner has stopped the feed from being refreshed.
+    pub paused_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[has_many]
+    pub entries: HasMany<Entry>,
+}
+
+#[factory(Feed)]
+pub struct FeedFactory;
+
+impl FeedFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Feed> {
+        create!(Feed {
+            url: format!(
+                "https://{}.example.com/feed.xml",
+                fake.unique().email().replace(['@', '.'], "-")
+            ),
+            title: fake.sentence(),
+        })
+    }
+}

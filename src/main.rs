@@ -5,5 +5,10 @@ use std::process::ExitCode;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
+    if let Err(error) = app::standalone::prepare() {
+        eprintln!("watcher could not prepare its data folder: {error}");
+        return ExitCode::FAILURE;
+    }
+
     app::configure().run()
 }

@@ -1,0 +1,22 @@
+[
+  {
+    "tag_name": "v0.5.0",
+    "name": "v0.5.0",
+    "html_url": "https://github.com/laravel/rust/releases/tag/v0.5.0",
+    "body_html": "<h2>Fixed</h2><ul><li onclick=\"steal()\">Typed queries</li></ul><script>alert(1)</script>",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-20T10:00:00Z",
+    "author": { "login": "taylorotwell" }
+  },
+  {
+    "tag_name": "v0.5.0-rc.1",
+    "name": "v0.5.0-rc.1",
+    "html_url": "https://github.com/laravel/rust/releases/tag/v0.5.0-rc.1",
+    "body_html": "<p>Release candidate</p>",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-18T10:00:00Z",
+    "author": { "login": "taylorotwell" }
+  }
+]

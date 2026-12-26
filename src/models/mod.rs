@@ -1,3 +1,5 @@
-mod user;
+mod entry;
+mod feed;
 
-pub use user::{User, UserFactory};
+pub use entry::{Entry, EntryFactory};
+pub use feed::{Feed, FeedFactory};
