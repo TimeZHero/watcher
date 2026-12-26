@@ -1,35 +1,20 @@
 import inertia from '@inertiajs/vite';
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
-export default defineConfig(({ isSsrBuild }) => ({
+export default defineConfig({
     lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'target/**'],
+        ignorePatterns: ['public/**', 'storage/**', 'target/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     fmt: {
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
+        // Only the pages follow this formatter; the rest keeps its own layout
+        ignorePatterns: ['**/*.md', '**/*.json', '**/*.yml', '**/*.css', 'resources/views/**'],
     },
-    plugins: lazyPlugins(() => [
-        laravel({
-            input: 'resources/js/app.tsx',
-            refresh: ['resources/views/**'],
-            detectTls: false,
-        }),
-        inertia(),
-        react(),
-        tailwindcss(),
-    ]),
-    ssr: isSsrBuild ? { noExternal: true } : undefined,
-    server: {
-        // Behind the local proxy the dev server must listen on every interface
-        host: process.env.VITE_DEV_SERVER_URL ? '0.0.0.0' : 'localhost',
-        origin: process.env.VITE_DEV_SERVER_URL,
-        watch: { ignored: ['**/storage/**', '**/target/**'] },
-    },
-}));
+    plugins: lazyPlugins(() => [laravel({ input: 'resources/js/app.tsx', refresh: false }), inertia(), react()]),
+    server: { watch: { ignored: ['**/storage/**', '**/target/**'] } },
+});

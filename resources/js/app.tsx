@@ -1,16 +1,8 @@
 import '../css/app.css';
-import { createInertiaApp, router } from '@inertiajs/react';
+import { createInertiaApp } from '@inertiajs/react';
+import { applyChosenTheme } from './theme';
 
-void createInertiaApp({
-    serverHead: true,
-    progress: {
-        color: '#F53003',
-    },
-});
+applyChosenTheme();
 
-if (import.meta.env.DEV && typeof document !== 'undefined') {
-    document.addEventListener('laravel:restarted', (event) => {
-        event.preventDefault();
-        router.reload();
-    });
-}
+// The progress bar injects a <style> element, which the Content-Security-Policy forbids
+void createInertiaApp({ progress: false });
