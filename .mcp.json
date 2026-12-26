@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "watcher": {
+      "command": "docker",
+      "args": ["compose", "exec", "-T", "app", "target/debug/watcher", "mcp:serve"]
+    }
+  }
+}
