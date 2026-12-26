@@ -1,0 +1,59 @@
+# Context
+
+## Language
+
+**Feed**:
+An address that serves a list of entries in RSS, Atom or JSON Feed. A GitHub repository is watched through its published releases.
+
+**Entry**:
+One item a feed publishes: a post, a release. Identified within its feed by the feed's own identifier (`guid`).
+
+**Watch**:
+To add a feed so that its entries are collected.
+
+**Refresh**:
+Fetching a feed, running its script and storing the result.
+
+**Script**:
+Rhai code attached to one feed, run once per entry on every refresh.
+
+**Discard**:
+A script's decision to drop an entry. A discarded entry is not stored, and is deleted if it already was.
+
+**Read / Unread**:
+Whether the owner has dealt with an entry. A refresh never changes it.
+
+**Release / Tag**:
+A release is a version a GitHub repository has published; a tag is only a marker in its history. Watching a repository collects releases. A pre-release is a release its maintainers flagged as not final.
+
+**Collects**:
+What a watched GitHub repository's feed lists: its releases (the default) or its tags.
+
+**Pause / Resume**:
+A paused feed keeps its entries but is no longer refreshed on its own. Resuming undoes it and refreshes the feed.
+
+**Watchlist**:
+Every feed with its title, script and pause state, as one exported or imported JSON file. It holds no entries.
+
+**Prune**:
+Deleting every entry of a feed beyond its 10 newest.
+
+**Internal address**:
+An address that is not on the public internet: loopback, private, link-local and other special-purpose ranges. Feeds are never requested from one.
+
+**Due**:
+A feed is due when it was never refreshed or its last refresh is at least 6 hours old. Only due feeds refresh on their own.
+
+**Standalone**:
+A release binary: it carries its own pages and keeps its database, key and logs in the data folder.
+
+**Data folder**:
+Where a standalone binary keeps everything it writes: `~/Library/Application Support/watcher` on macOS.
+
+## Invariants
+
+- An entry belongs to exactly one feed; removing the feed removes its entries.
+- A refresh that fails (unreachable feed, failing script) changes no entries.
+- Entries a feed no longer serves stay stored until they are pruned.
+- Importing a watchlist adds and updates feeds; it never removes one.
+- Stored entry content is already sanitized HTML.

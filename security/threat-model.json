@@ -1,0 +1,1305 @@
+{
+    "version": "2.2.0",
+    "summary": {
+        "title": "watcher",
+        "owner": "",
+        "id": 0,
+        "description": "Local, single-user feed reader on Laravel Rust without sign-in, with Inertia and React pages: a self-contained macOS binary on a loopback port kept alive by launchd, a SQLite file, a stdio MCP server for agents, a sandboxed script per feed, and a GitHub Actions workflow that builds releases. Developed in one container behind the shared local Caddy proxy. It is not hosted anywhere."
+    },
+    "detail": {
+        "contributors": [],
+        "reviewer": "",
+        "diagramTop": 1,
+        "threatTop": 28,
+        "diagrams": [
+            {
+                "id": 0,
+                "title": "Local",
+                "diagramType": "STRIDE",
+                "placeholder": "Local topology",
+                "thumbnail": "./public/content/images/thumbnail.stride.jpg",
+                "version": "2.2.0",
+                "cells": [
+                    {
+                        "id": "7284cacf-eb69-4d9e-93ac-1826a7d40267",
+                        "shape": "trust-boundary-box",
+                        "zIndex": -1,
+                        "visible": true,
+                        "position": {
+                            "x": 240,
+                            "y": 200
+                        },
+                        "size": {
+                            "width": 780,
+                            "height": 560
+                        },
+                        "attrs": {
+                            "headerText": {
+                                "text": "Developer machine"
+                            }
+                        },
+                        "data": {
+                            "type": "tm.BoundaryBox",
+                            "name": "Developer machine",
+                            "description": "",
+                            "isTrustBoundary": true,
+                            "hasOpenThreats": false,
+                            "threats": null
+                        }
+                    },
+                    {
+                        "id": "aea745cf-e0ca-4f30-807f-5fc40d7f6155",
+                        "shape": "actor",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 40,
+                            "y": 300
+                        },
+                        "size": {
+                            "width": 160,
+                            "height": 80
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Owner"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Actor",
+                            "name": "Owner",
+                            "description": "The person running watcher, in a browser on the same machine.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "providesAuthentication": false
+                        }
+                    },
+                    {
+                        "id": "e4a0dfc5-a192-4220-b4ef-c8b4aaa5b3ba",
+                        "shape": "actor",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 40,
+                            "y": 640
+                        },
+                        "size": {
+                            "width": 160,
+                            "height": 80
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Agent"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Actor",
+                            "name": "Agent",
+                            "description": "An AI agent on the owner's machine (Claude Code) that starts the MCP server as a subprocess.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "providesAuthentication": false
+                        }
+                    },
+                    {
+                        "id": "2153075b-d74e-427d-821b-8be906dd8b79",
+                        "shape": "actor",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 1100,
+                            "y": 300
+                        },
+                        "size": {
+                            "width": 160,
+                            "height": 80
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Feed publisher"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Actor",
+                            "name": "Feed publisher",
+                            "description": "Any site whose feed is watched: blogs, and GitHub's public API for releases. Not trusted.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "providesAuthentication": false
+                        }
+                    },
+                    {
+                        "id": "82bc9ac8-e1dc-4b80-b966-60e557274ed4",
+                        "shape": "process",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 300,
+                            "y": 270
+                        },
+                        "size": {
+                            "width": 140,
+                            "height": 140
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Local Caddy proxy"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Process",
+                            "name": "Local Caddy proxy",
+                            "description": "Development only: shared reverse proxy that terminates TLS for watcher.localhost. A release binary is reached directly on http://localhost:4747.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "f4fc45c6-9a9c-4b68-941c-115fe981314d",
+                                    "title": "Client IP spoofing through forwarded headers",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Spoofing",
+                                    "description": "trust_proxies([\"*\"]) accepts X-Forwarded-For from anyone who can reach the container.",
+                                    "mitigation": "Accepted: the container publishes no ports and is reachable only through the proxy network, and nothing in the app decides by client IP.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 1,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "handlesCardPayment": false,
+                            "handlesGoodsOrServices": false,
+                            "isWebApplication": true,
+                            "privilegeLevel": "proxy container"
+                        }
+                    },
+                    {
+                        "id": "583bab57-2256-451a-b936-2d5637d5943f",
+                        "shape": "process",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 560,
+                            "y": 270
+                        },
+                        "size": {
+                            "width": 140,
+                            "height": 140
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Web server"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Process",
+                            "name": "Web server",
+                            "description": "The watcher binary: serves the Inertia/React pages and their JSON, and refreshes due feeds from a tick. Release: 127.0.0.1:4747, started by launchd. Development: port 8080 in the container.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "668510dc-ef8a-4f1c-aea8-b6c1b86f8b14",
+                                    "title": "Stored XSS through feed content",
+                                    "status": "Mitigated",
+                                    "severity": "High",
+                                    "type": "Tampering",
+                                    "description": "Entry content is HTML written by third parties and inserted into a React page with dangerouslySetInnerHTML.",
+                                    "mitigation": "Sanitized with ammonia when stored (support::html::sanitize): scripts, event handlers and non-http(s) links removed. Every other feed field is rendered as text by React. The Content-Security-Policy (default-src 'self') lets only the app's own bundled script run, with no inline script, no style attributes and no frames, even if sanitizing missed something.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 2,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "2a2506fa-9f43-419e-905a-c986d4085927",
+                                    "title": "Script links in entry URLs",
+                                    "status": "Mitigated",
+                                    "severity": "Medium",
+                                    "type": "Tampering",
+                                    "description": "An entry link such as javascript:... would run when clicked.",
+                                    "mitigation": "Entry and site URLs are kept only when they start with http:// or https://, both from the feed and from a script.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 3,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "0f58c171-aa13-41af-9c47-bc4438cce232",
+                                    "title": "Server-side request forgery through feed addresses",
+                                    "status": "Mitigated",
+                                    "severity": "High",
+                                    "type": "Information disclosure",
+                                    "description": "The server fetches any address typed in the reader, listed in an imported file or passed by an agent, and nothing signs the user in.",
+                                    "mitigation": "Following the OWASP SSRF cheat sheet: only http and https; a URL naming an internal IP is refused before any request; every host name is resolved by the app's own resolver (support::public_address) and the connection is made only to the public addresses it returned, so a DNS answer cannot be swapped between check and use; each redirect is checked the same way, 5 at most; IPv4-mapped and NAT64 forms are unwrapped; no proxy from the environment. 15 s timeout, 5 MB body.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 4,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "b987ac9e-3a7d-46bc-9cd3-c15772972a54",
+                                    "title": "Cross-site request forgery",
+                                    "status": "Mitigated",
+                                    "severity": "Medium",
+                                    "type": "Tampering",
+                                    "description": "Every change (add, remove, script, read state, refresh) is a form post.",
+                                    "mitigation": "The framework's CSRF token on every form in the web group; CSP form-action 'self'.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 5,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "fc32e829-fc07-4dd5-a082-1a0b9cf9be2c",
+                                    "title": "Oversized or slow feeds",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "A feed can answer with a huge or never-ending body, or thousands of entries.",
+                                    "mitigation": "Body streamed and cut at 5 MB, 15 s timeout, 200 entries per fetch, at most 4 feeds fetched at once.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 6,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "4d4e9327-32f0-45eb-b9dd-1f3359eb8e63",
+                                    "title": "GitHub request limit used up",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "Releases come from GitHub's API without a token: 60 requests an hour per IP, shared with everything else on the machine's address.",
+                                    "mitigation": "Accepted: no token is stored, by decision. A limited feed keeps its entries, shows why, and recovers on a later refresh; the automatic refresh spends one request per repository every 6 hours, so only repeated manual refreshes can reach the limit.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 7,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "2bfd09d0-1656-41ee-a466-0c00c81eee50",
+                                    "title": "Tracking through remote images",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "Images in entry content load from the publisher's hosts when an entry is opened.",
+                                    "mitigation": "Accepted for readability. Referrer-Policy: same-origin, so a publisher's site or image host never receives the reader's address; images only over https.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 8,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "84fe91ba-acf0-4970-ba6e-b703612172ee",
+                                    "title": "SQL injection",
+                                    "status": "Mitigated",
+                                    "severity": "High",
+                                    "type": "Tampering",
+                                    "description": "Feed data and form input reach queries.",
+                                    "mitigation": "Typed model queries bind every value; no raw SQL in the app.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 9,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "fb2cbcff-defb-4ffb-b1a9-04014fc1539f",
+                                    "title": "No sign-in",
+                                    "status": "Open",
+                                    "severity": "Medium",
+                                    "type": "Elevation of privilege",
+                                    "description": "By the owner's decision the reader has no authentication: whoever reaches the web server can read entries, add feeds and write scripts.",
+                                    "mitigation": "Accepted for a tool that lives on one machine. A release binary binds 127.0.0.1:4747 only (standalone.rs sets SERVER_HOST before boot), so no other machine can connect; in development the container publishes no ports and is reached through the local proxy. Another site cannot act through the owner's browser: state changes need the CSRF token, which a cross-origin page cannot read, and CSP form-action is 'self'. Other local user accounts on the Mac can reach the port: accepted on a single-user machine. What a caller could do is bounded: scripts are sandboxed and feed requests refuse internal addresses. Sign-in must come back before the app listens on a network address.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 10,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "9328c55b-1db7-4555-85e3-aa8926f0f74e",
+                                    "title": "DNS rebinding against the loopback port",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Spoofing",
+                                    "description": "A hostile site could point its own name at 127.0.0.1 and make the browser treat the reader as same-origin, reading entries and feed addresses or changing feeds.",
+                                    "mitigation": "A release binary runs with APP_ENV=production, where the framework answers only requests whose Host is the APP_URL host (localhost:4747) and rejects any other with 400, so a rebound name never reaches a handler. The session cookie is host-only. Do not run a release with another APP_ENV.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 11,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "95abf13b-00a1-460e-8360-3df8d37cd25c",
+                                    "title": "Releases or tags choice",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "Adding or editing a feed accepts what a GitHub repository collects, and moving a feed changes its address and deletes entries the new address does not serve.",
+                                    "mitigation": "The value is validated against the two allowed choices; the new address is built by the server from the stored repository on github.com or api.github.com, never taken from the request, and still goes through the internal-address guard. A move that cannot fetch the new address changes nothing.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 12,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "bd0558b9-63ea-402f-97ad-5d1de2930fbe",
+                                    "title": "Pausing a feed",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "POST and DELETE /feeds/{feed}/pause stop and restart a feed's refreshes; a forged request could silence a feed.",
+                                    "mitigation": "State-changing requests need the CSRF token and the server only listens on loopback. A paused feed is visibly badged on every page, keeps its entries, and resumes with one click.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 13,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "407b5488-a507-4ab0-ae6c-b07ea3f03ed0",
+                                    "title": "Theme choice in localStorage",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "The light or dark choice is the only thing the pages store in the browser.",
+                                    "mitigation": "The value is read back only if it is exactly 'light' or 'dark' and is used as an attribute value, never as markup. It holds nothing about feeds or entries.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 14,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "f0a7df0f-8b73-4716-bfde-430cc1e39d4c",
+                                    "title": "Change stamp endpoint",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "GET /pulse is fetched by every open page once a minute and answers with the number of feeds and the time of the latest change.",
+                                    "mitigation": "It reveals nothing a page does not already show, takes no input, runs one small query, and is reachable only on loopback like the rest of the app.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 15,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "62b028a9-4de2-42b4-bf00-746530ab53d9",
+                                    "title": "Imported file",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "An uploaded watchlist is parsed and its feeds and scripts are stored.",
+                                    "mitigation": "1 MB and 500 feeds at most, .json only, strict JSON shape; every address and script goes through the same checks as the forms; import never deletes.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 16,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "handlesCardPayment": false,
+                            "handlesGoodsOrServices": false,
+                            "isWebApplication": true,
+                            "privilegeLevel": "container user sail"
+                        }
+                    },
+                    {
+                        "id": "e4784b14-4098-41a0-b442-d16a51521f59",
+                        "shape": "process",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 300,
+                            "y": 620
+                        },
+                        "size": {
+                            "width": 140,
+                            "height": 140
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "MCP server"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Process",
+                            "name": "MCP server",
+                            "description": "watcher mcp:serve, started on demand by an agent as a subprocess of the installed binary (or through docker compose exec in development); speaks JSON-RPC on stdin and stdout.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "0d4d7c55-5f8d-4ad0-9d14-53b742c20d62",
+                                    "title": "Agent changing feeds on instructions it read somewhere",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "An agent that reads hostile content could be talked into adding, rewriting or removing feeds.",
+                                    "mitigation": "Accepted: the tools reach nothing but feeds, scripts and entries; addresses and scripts pass the same checks as the web forms (public addresses only, sandboxed scripts, size limits); feeds and scripts can be restored from an export.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 20,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "2f3d4946-d5cb-411d-a37a-22603545a2fa",
+                                    "title": "Non-protocol output on stdout",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "Anything else written to stdout breaks the client's JSON-RPC stream.",
+                                    "mitigation": "Logs go to stderr in development and to daily files in a release; the start-up key and migration steps run with stdout closed; the server writes one JSON message per line and nothing else.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 21,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "76628ec6-ebc1-4b2b-8449-85db7332657c",
+                                    "title": "Who can start the server",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Elevation of privilege",
+                                    "description": "The server has no authentication of its own.",
+                                    "mitigation": "stdio only, no listening socket: starting it takes the right to run programs as the owner, who can already read and change the database file.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 22,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "handlesCardPayment": false,
+                            "handlesGoodsOrServices": false,
+                            "isWebApplication": true,
+                            "privilegeLevel": "container user sail"
+                        }
+                    },
+                    {
+                        "id": "be64c6dc-614d-4392-8e44-2e7e03b80657",
+                        "shape": "process",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 560,
+                            "y": 500
+                        },
+                        "size": {
+                            "width": 140,
+                            "height": 140
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Feed script sandbox"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Process",
+                            "name": "Feed script sandbox",
+                            "description": "Rhai engine running a feed's script on each fetched entry, inside the web server process.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "02e38ea0-66b5-4dd5-a2fc-014324dbc3fc",
+                                    "title": "Script reaching files, network or other code",
+                                    "status": "Mitigated",
+                                    "severity": "Medium",
+                                    "type": "Elevation of privilege",
+                                    "description": "A script is code stored in the database and run by the server.",
+                                    "mitigation": "Rhai exposes no file, network or process API; module loading uses a resolver that finds nothing and eval is disabled, so a script can do nothing beyond keeping, discarding or rewriting its own feed's entries, whoever wrote it.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 17,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "37578d6d-4112-4132-82ba-af90ebf8cca9",
+                                    "title": "Script that never ends or exhausts memory",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "A loop or a growing string would block refreshes.",
+                                    "mitigation": "200,000 operations per entry, bounded call depth, expression depth, string, array and map sizes. A failing script stops only its own feed's refresh.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 18,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "f86fe616-c1f9-4acd-a75c-3f0201c7c843",
+                                    "title": "Script injecting markup",
+                                    "status": "Mitigated",
+                                    "severity": "Medium",
+                                    "type": "Tampering",
+                                    "description": "A script can set entry.content and entry.url.",
+                                    "mitigation": "The script runs before sanitizing, so its output is sanitized like the feed's; URLs it sets must be http(s).",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 19,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": false,
+                            "handlesCardPayment": false,
+                            "handlesGoodsOrServices": false,
+                            "isWebApplication": true,
+                            "privilegeLevel": "container user sail"
+                        }
+                    },
+                    {
+                        "id": "5aa3cf53-ec90-4b33-8116-b95b8bc21f5e",
+                        "shape": "process",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 820,
+                            "y": 500
+                        },
+                        "size": {
+                            "width": 140,
+                            "height": 140
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Release workflow"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Process",
+                            "name": "Release workflow",
+                            "description": "GitHub Actions job that builds the macOS binary and publishes it as a release when a v* tag is pushed.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "aecdc2af-e324-4ea9-9c21-f975296ad35d",
+                                    "title": "Compromised action or dependency in the build",
+                                    "status": "Mitigated",
+                                    "severity": "Medium",
+                                    "type": "Tampering",
+                                    "description": "Whatever runs in the job can alter the binary the owner later installs and runs with their account.",
+                                    "mitigation": "Third-party actions are pinned to commit hashes; npm ci and cargo --locked install exactly what the lock files name, with npm install scripts disabled (.npmrc) and a one-day cooldown on new versions; the job's token can only write releases; the checkout does not keep credentials.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 23,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "e96484b2-7c78-439c-afea-564732fdf9f4",
+                                    "title": "Release replaced or tampered with after publishing",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "The binary is not signed or notarized; a SHA-256 file sits next to it in the same release.",
+                                    "mitigation": "Accepted: the repository is private and only the owner can publish. The checksum guards against a broken download, not against someone who controls the repository. Sign and notarize before sharing the binary with anyone else.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 24,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "83c7903a-b0e8-4fd8-be14-c30afdcadbaa",
+                                    "title": "Secrets in the build",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "A build could bake local secrets into the binary.",
+                                    "mitigation": "The job has no secrets beyond its own token and builds from a clean checkout; the app key is generated on the installing machine, never at build time.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 25,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "handlesCardPayment": false,
+                            "handlesGoodsOrServices": false,
+                            "isWebApplication": true,
+                            "privilegeLevel": "GitHub-hosted runner"
+                        }
+                    },
+                    {
+                        "id": "e0f4a2f1-a72f-4a39-87fa-7ff972dec326",
+                        "shape": "store",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 320,
+                            "y": 520
+                        },
+                        "size": {
+                            "width": 160,
+                            "height": 80
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "SQLite file"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Store",
+                            "name": "SQLite file",
+                            "description": "storage/app/database.sqlite in the data folder (~/Library/Application Support/watcher in a release, mode 700): sessions (CSRF token and flash messages only), cache and locks, feeds, scripts, entries.",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "80dd2bf1-ac2c-4a5e-8d18-1518eb705ed7",
+                                    "title": "Database file readable on the host",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "The file is unencrypted in the project folder and holds feed addresses that may carry private tokens.",
+                                    "mitigation": "Accepted for a local, single-user app: the data folder is readable only by the owner's account, and the .env holding the app key is mode 600. Encrypt or move it before hosting.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 26,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "isALog": false,
+                            "isEncrypted": false,
+                            "isSigned": false,
+                            "storesCredentials": false,
+                            "storesInventory": false
+                        }
+                    },
+                    {
+                        "id": "7b8d2928-844a-4840-a067-42696a1a1710",
+                        "shape": "store",
+                        "zIndex": 2,
+                        "visible": true,
+                        "position": {
+                            "x": 820,
+                            "y": 270
+                        },
+                        "size": {
+                            "width": 160,
+                            "height": 80
+                        },
+                        "attrs": {
+                            "text": {
+                                "text": "Logs"
+                            },
+                            "body": {
+                                "stroke": "#333333",
+                                "strokeWidth": 1.5,
+                                "strokeDasharray": null
+                            }
+                        },
+                        "data": {
+                            "type": "tm.Store",
+                            "name": "Logs",
+                            "description": "Daily files kept for a week in the data folder (release), or the container's stderr (development).",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "fed54cec-436d-4ac4-a70f-c348994f5337",
+                                    "title": "Secrets or personal data in logs",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Information disclosure",
+                                    "description": "Feed addresses can contain private tokens.",
+                                    "mitigation": "Logs name a feed by id and host only (feed_document::host, redact_url on the client). The MCP server logs tool names, never arguments.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 27,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": false,
+                            "isALog": true,
+                            "isEncrypted": false,
+                            "isSigned": false,
+                            "storesCredentials": false,
+                            "storesInventory": false
+                        }
+                    },
+                    {
+                        "id": "a512c95a-16c5-42d0-aefb-cc413127d4ba",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "HTTPS request (development)"
+                        ],
+                        "source": {
+                            "cell": "aea745cf-e0ca-4f30-807f-5fc40d7f6155"
+                        },
+                        "target": {
+                            "cell": "82bc9ac8-e1dc-4b80-b966-60e557274ed4"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "HTTPS request (development)",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "HTTPS",
+                            "isEncrypted": true,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "00e0c93f-aed8-4da0-a13d-4639ac100525",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "HTTP on loopback (release)"
+                        ],
+                        "source": {
+                            "cell": "aea745cf-e0ca-4f30-807f-5fc40d7f6155"
+                        },
+                        "target": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "HTTP on loopback (release)",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "HTTP",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "320b9945-2658-40f0-91e2-c52a96b0e02c",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Proxied HTTP"
+                        ],
+                        "source": {
+                            "cell": "82bc9ac8-e1dc-4b80-b966-60e557274ed4"
+                        },
+                        "target": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Proxied HTTP",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "HTTP",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "e9e37da6-e5de-4d4e-a79c-7df24fb51c35",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "SQL"
+                        ],
+                        "source": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "target": {
+                            "cell": "e0f4a2f1-a72f-4a39-87fa-7ff972dec326"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "SQL",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "SQLite",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "ee0388ab-7ce9-402d-b1e8-3f4ed1352384",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Entries in, verdicts out"
+                        ],
+                        "source": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "target": {
+                            "cell": "be64c6dc-614d-4392-8e44-2e7e03b80657"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Entries in, verdicts out",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "In process",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "c64574e4-40d3-4ca3-b81f-908e54510c94",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Feed request"
+                        ],
+                        "source": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "target": {
+                            "cell": "2153075b-d74e-427d-821b-8be906dd8b79"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Feed request",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [
+                                {
+                                    "id": "80370b19-de1f-4177-87ec-2f883ef5fae9",
+                                    "title": "Feed altered in transit",
+                                    "status": "Open",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "Feeds served over plain http can be modified on the way.",
+                                    "mitigation": "Accepted: http feeds are allowed because some publishers have nothing else. Whatever arrives is sanitized and cannot run script.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 28,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
+                            "protocol": "HTTPS",
+                            "isEncrypted": true,
+                            "isPublicNetwork": true,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "93671f7a-dae2-4ac6-baa5-90383cbd1459",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "JSON-RPC"
+                        ],
+                        "source": {
+                            "cell": "e4a0dfc5-a192-4220-b4ef-c8b4aaa5b3ba"
+                        },
+                        "target": {
+                            "cell": "e4784b14-4098-41a0-b442-d16a51521f59"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "JSON-RPC",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "stdio",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "49db0e03-bd31-48e4-aede-a724213185f4",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "SQL"
+                        ],
+                        "source": {
+                            "cell": "e4784b14-4098-41a0-b442-d16a51521f59"
+                        },
+                        "target": {
+                            "cell": "e0f4a2f1-a72f-4a39-87fa-7ff972dec326"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "SQL",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "SQLite",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "42d8b4b5-1092-47cd-920f-8d0ff71484a8",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Entries in, verdicts out"
+                        ],
+                        "source": {
+                            "cell": "e4784b14-4098-41a0-b442-d16a51521f59"
+                        },
+                        "target": {
+                            "cell": "be64c6dc-614d-4392-8e44-2e7e03b80657"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Entries in, verdicts out",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "In process",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "9d23a5c6-869a-4a9b-8e12-37e835c232c1",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Feed request"
+                        ],
+                        "source": {
+                            "cell": "e4784b14-4098-41a0-b442-d16a51521f59"
+                        },
+                        "target": {
+                            "cell": "2153075b-d74e-427d-821b-8be906dd8b79"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Feed request",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "HTTPS",
+                            "isEncrypted": true,
+                            "isPublicNetwork": true,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "890cb6fa-6c10-46e1-b7bc-f981a87cbdab",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "stderr"
+                        ],
+                        "source": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "target": {
+                            "cell": "7b8d2928-844a-4840-a067-42696a1a1710"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "stderr",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "stderr",
+                            "isEncrypted": false,
+                            "isPublicNetwork": false,
+                            "isBidirectional": false
+                        }
+                    },
+                    {
+                        "id": "18fc84d6-0928-4bd4-8801-8d2edb3138c4",
+                        "shape": "flow",
+                        "zIndex": 10,
+                        "width": 200,
+                        "height": 100,
+                        "connector": "smooth",
+                        "attrs": {
+                            "line": {
+                                "stroke": "#333333",
+                                "targetMarker": {
+                                    "name": "block"
+                                },
+                                "sourceMarker": {
+                                    "name": ""
+                                },
+                                "strokeDasharray": null
+                            }
+                        },
+                        "labels": [
+                            "Release binary"
+                        ],
+                        "source": {
+                            "cell": "5aa3cf53-ec90-4b33-8116-b95b8bc21f5e"
+                        },
+                        "target": {
+                            "cell": "583bab57-2256-451a-b936-2d5637d5943f"
+                        },
+                        "vertices": [],
+                        "data": {
+                            "type": "tm.Flow",
+                            "name": "Release binary",
+                            "description": "",
+                            "outOfScope": false,
+                            "reasonOutOfScope": "",
+                            "threats": [],
+                            "hasOpenThreats": false,
+                            "protocol": "HTTPS download",
+                            "isEncrypted": true,
+                            "isPublicNetwork": true,
+                            "isBidirectional": false
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+}

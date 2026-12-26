@@ -1,19 +1,23 @@
 # Laravel for Rust Application
 
-This is a full-stack Laravel for Rust application with an Inertia + React + TypeScript + Tailwind frontend.
+This is a Laravel for Rust application with Inertia and React pages, built by Vite, and a plain stylesheet.
 
 ## Project Layout
 
-- `src/app.rs` — Application configuration (`Application::configure()`), migrations, auth, routing, and middleware.
-- `src/routes/` — Route definitions (`web.rs`, `api.rs`, `channels.rs`).
+- `src/app.rs` — Application configuration (`Application::configure()`), migrations, routing, and middleware.
+- `src/routes/` — Route definitions (`web.rs`).
 - `src/http/handlers/` — Request handlers organized by resource.
-- `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
+- `src/http/middleware/` — Application middleware.
 - `src/models/` — Database models and factories.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
-- `src/events/` & `src/listeners/` — Application events and listeners.
+- `src/actions/` — Domain operations shared by handlers, commands and the schedule.
+- `src/support/` — Feed parsing, the script sandbox, HTML sanitizing and the public-address guard.
+- `src/mcp.rs` — The MCP server behind `mcp:serve`.
 - `database/migrations/` — Database migrations.
-- `resources/js/pages/` — Inertia React page components.
+- `resources/js/` — React pages (`pages/`) and components by atomic level (`components/atoms|molecules|organisms`); `resources/css/app.css` — the stylesheet; `resources/views/app.html` — the Inertia root view.
+- `src/standalone.rs`, `build.rs` — What makes a release binary self-contained.
+- `.github/workflows/release.yml` — Builds the macOS release when a `v*` tag is pushed.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 
 ## Commands
@@ -21,10 +25,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - Run tests: `cargo test` (filter by name, e.g. `cargo test posts`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
+- Lint and type-check the pages: `npx vp check` and `npx tsc --noEmit` (`npm run lint` runs everything)
 - Format Rust: `cargo fmt`
-- Typecheck frontend: `npm run types:check`
-- Lint/format frontend: `npm run check` / `npm run check:fix`
-- Build frontend assets: `npm run build` (or `npm run build:ssr` for SSR)
 
 ## Conventions
 
@@ -45,22 +47,58 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
 - `ai-sdk` — AI agents, tools, structured output, streaming chat, conversations, embeddings, media generation, classification, and AI fakes.
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
-- `inertia-frontend` — Building Inertia v3 + React + TypeScript pages, forms, shared props, and Vite Plus assets.
+- `inertia-frontend` — Inertia pages, forms, shared props and flash data.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
 
 ## Project notes
 
-Infrastructure is a port of [laravel-production-ready](https://github.com/TimeZHero/laravel-production-ready) to Laravel Rust; `docs/laravel-production-ready-port.md` maps every page of the guide to what this repo does.
+Domain terms are in `CONTEXT.md`.
 
+- Not hosted anywhere, by decision: Docker is the development environment and a macOS release binary is how the app is used. The only CI is `.github/workflows/release.yml`, which runs on `v*` tags; do not add other workflows, a production image or deployment config unasked.
+- One container, SQLite at `storage/app/database.sqlite` for data, sessions and cache. No queue worker and no scheduler process run: `QUEUE_CONNECTION=sync`, so never dispatch work that must not block the request, and recurring work is a tick inside the server (`with_ticks` in `src/app.rs`).
 - Run everything in the `app` container (`docker compose exec app cargo …`): there is no host toolchain, and `target/` plus the crate registry are Linux-only named volumes.
-- The crate registry is the external volume `cargo-registry`, shared by every project on the machine so a copied project downloads nothing. Keep it `external`: `docker compose down -v` would delete a project-owned volume.
-- `.env` stays stock: `compose.yaml` injects URLs and hosts, and real environment variables win over `.env`.
-- No published ports, by design: the shared `caddy` proxy routes `https://<folder>.localhost`. Never add `ports` as a fallback.
-- Every scheduled task chains `.on_one_runner()` (callbacks also need `.name(...)`): there is no global switch, and deploys overlap two schedulers.
-- `trust_proxies(["*"])` is deliberate: containers are only reachable through the proxy.
-- The production binary is copied to `/usr/local/bin/app` inside the same `RUN` as the build, because `target/` is a cache mount.
+- `cargo test -j 2`, not plain `cargo test`: each test file links its own binary and parallel links get OOM-killed in the container.
+- The crate registry is the external volume `cargo-registry`, shared by every project on the machine. Keep it `external`: `docker compose down -v` would delete a project-owned volume.
+- No published ports in development, by design: the shared `caddy` proxy routes `https://watcher.localhost`. Never add `ports` as a fallback. `trust_proxies(["*"])` is deliberate for the same reason.
+- Node is a build tool only: it restarts the server on changes and builds the pages. Nothing in a release runs Node. Styles are plain CSS (no Tailwind), and fonts are the system stack.
+- Development uses `vp build --watch`, not the Vite dev server: no hot reload, by choice, so pages load exactly as in a release, the Content-Security-Policy needs no development exceptions and the proxy needs no second host. Reload the browser after a change.
+- The `content_security_policy` middleware allows only the app's own bundled script and stylesheet, because entry content is third-party HTML. So: no inline `<script>`, no React `style` prop, and nothing that injects a `<style>` element (Inertia's progress bar is off for that reason).
+- Entry content is sanitized once, when stored (`support::html::sanitize`), and rendered with `dangerouslySetInnerHTML`. Any new write path to `entries.content` must sanitize too. The script runs before sanitizing, never after.
+- A GitHub repository (`owner/repo`) collects releases by default: `https://api.github.com/repos/{owner}/{repo}/releases`, unauthenticated, published releases only, no token by decision (60 requests an hour per IP, one per repository per refresh). Collecting tags instead means GitHub's `releases.atom`, which lists every tag. What a feed collects is read from its address (`github_releases::watched`); there is no column for it.
+- A repository with no published release is watched through its tags even when releases were asked for (`actions::feeds::watch`), and the caller is told (`tags_instead`). Keep the fallback: without it the feed would stay empty forever.
+- Moving a feed between releases and tags (`actions::feeds::collect`) re-identifies stored entries by their page URL, which both addresses share, and deletes the ones the new address does not serve. Do not replace it with a plain address change: read state would be lost and tag-only entries would crowd releases out of the 10 kept.
+- A release's `guid` is its page URL, the same value the tags feed stores as the entry link. The 2026-12-23 migration relies on it to keep read state; do not change it.
+- A feed's script is Rhai in a sandbox (`support::feed_script::engine`): module loading and `eval` are off and work per entry is bounded. Keep those limits when changing the engine. `rhai` is built without `sync`, so the engine must not be held across an `.await`.
+- Feed addresses may contain private tokens: log `feed_document::host(url)` or the feed id, never the URL.
+- No sign-in, by the owner's decision: no users table, no auth middleware, inputs are `#[validate(anyone)]`. Do not add authentication back unasked; it must come back before the app is reachable from a network (`security/threat-model.json`).
+- Feed requests refuse internal and private addresses. The check lives in the transport (`support::public_address::guard`: own DNS resolver plus redirect policy), not only on the typed URL. Every new outgoing request to a user-supplied address must go through `feed_document::fetch` or that guard.
+- `guard` is applied per request with `configure_transport`, which builds a connection pool each time. Deliberate: a shared dedicated `Client` is not isolated between test applications.
+- `mcp:serve` owns stdout: only JSON-RPC lines may be written there. Never `println!` or `console.line` in code it reaches, and keep `LOG_CHANNEL` off `stdout`.
+- The MCP server is hand-written JSON-RPC in `src/mcp.rs` (the framework has none). Its tools and the handlers call the same functions in `actions::feeds`; put new rules there, not in either caller.
+- Each feed keeps its 10 newest entries (`actions::feeds::ENTRIES_PER_FEED`), by the owner's choice, to keep the database small. Pruning runs inside every store, not on a schedule, and deletes unread entries too.
+- Import never deletes feeds, and creates new ones without fetching first, so an unreachable address is imported and shows its error.
 - Dependency cooldown is 1 day (`.cargo/config.toml` `global-min-publish-age`, `.npmrc` `min-release-age`). Cargo has no per-crate exemption: a same-day framework upgrade, only when the owner asks for it, is `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update laravel-rust --precise <version>`, never a config change.
-- The skeleton's GitHub Actions workflow and Dependabot config were removed: this project has no CI on GitHub.
-- `src/smtp.rs` is a temporary SMTP transport (the framework ships none) so local mail reaches Mailpit at `mail.internal`. It has no TLS or authentication: never select `MAIL_MAILER=smtp` in production. Delete it as the README describes once the framework ships SMTP.
-- The app reaches Mailpit as `mail.internal`, never `mail`: the bare service name also resolves to other projects on the shared `caddy` network.
-- Tests force `MAIL_MAILER=log` (framework testing defaults), so they never deliver to Mailpit.
+- Feeds refresh on their own only when 6 hours passed since their last refresh, by the owner's choice; the Refresh buttons are the way to get news sooner. The tick checks every 10 minutes and compares with the clock (`actions::feeds::refresh_due`), so a laptop that slept catches up. Do not shorten the 6 hours unasked.
+- A release build (`cfg!(not(debug_assertions))`) is self-contained and a debug build never is: `build.rs` embeds `public/build`, the favicon and `resources/views` only in the release profile, and `standalone::prepare` unpacks them into the data folder, moves the process there and sets the environment defaults before the application boots. A release build fails without `npm run build` first.
+- `standalone::prepare` must stay the first thing in `main`: it changes environment variables, which is only sound while the process has one thread.
+- A release binary listens on `127.0.0.1:4747` only. The loopback bind is what makes "no sign-in" acceptable; never default `SERVER_HOST` to anything else.
+- A release binary runs its own `key:generate` and `migrate` as child processes with stdout closed, because `mcp:serve` owns stdout. Keep any new start-up work off stdout too.
+- A message for the next page is `handlers::notify` (Inertia flash `notice`), not `Redirect::with`: session flash never reaches a React page.
+- The script preview answers with a redirect to the edit page and flash data, not a page: rendering a page from the POST would leave the browser on an address that cannot be reloaded.
+- Every button is the `Button` atom (or `buttonClass` for the file-picker label); a new look is a new variant there, never classes at the call site. Colours are semantic tokens at the top of `resources/css/app.css` (`--primary`, `--secondary`, their `-hover`/`-soft`/`--on-*` partners, `--danger`, surfaces), each one `light-dark(light, dark)`; never write a raw colour, a `prefers-color-scheme` rule or a `[data-theme]` rule in a component.
+- Marking one entry read is a partial reload (`only: ['feeds', 'total_unread']`), and the entries page keeps every entry marked in this view in the list (`withMarked`) even when a later reload no longer serves it. Deliberate: otherwise the entry being read would vanish from the unread list, on the click or on the next live reload.
+- `resources/js/github.ts` repeats the server's "is this a GitHub repository" check only to show the releases/tags choice while typing; the server (`actions::feeds::feed_url`) decides.
+- A busy `Button` swaps its icon for the `spinner` icon; do not animate the button's own icon.
+- An entry row: the title is the link to the article (new tab), the rest of the row is one stretched button that shows the details, and the read mark is the dot on the right. No chevron or separate link icon, by the owner's choice.
+- The light/dark switch sets `data-theme` on `<html>` (which only flips `color-scheme`) and remembers the choice in `localStorage`, the one thing stored in the browser; with no choice the page follows the system. It is applied in `app.tsx` before the first render, not in an inline script (CSP).
+- A paused feed (`feeds.paused_at`) is skipped by the tick and by "Refresh all" only. Refreshing it by name, editing its script and moving it between releases and tags still fetch it, because the owner asked for that feed. Resuming refreshes it at once.
+- A watchlist file carries `paused`; a file without it (older exports) leaves each feed's pause state alone, and a feed imported paused is not fetched.
+- A feed row's actions live in `Menu`; rows of `.list` must not clip (`overflow: hidden`) or the menu is cut off.
+- Whatever is the current choice in a set (feed in the sidebar, tab, page number) uses `--selected`/`--on-selected` and nothing else; the owner picked a solid primary in light mode and the soft one in dark mode.
+- Notices are a `Toast` fixed to the corner: it must never take space in the page, and it hides itself after a few seconds unless it is a failure.
+- Every link that leaves the app opens a new tab (`Button target="site"`, entry titles, and `target="_blank"` forced on links in stored entry content by `support::html::sanitize`).
+- Row actions (pause, resume, one feed's refresh) reload only the prop they change (`useRequest` `only`), so the page does not jump.
+- `Referrer-Policy` is `same-origin`, not `no-referrer`: `Redirect::back` needs the Referer to return to the page an action was started from (without it every action lands on `/`). Do not tighten it.
+- Open pages stay current through `useLiveData` (in `Layout`): once a minute, only while the tab is visible, it fetches `GET /pulse` (feed count plus the newest `feeds.updated_at`) and reloads the page's props only when that stamp changed. No websockets and no timed full reloads, by the owner's choice to keep resource use minimal. Anything that should show up live must touch a feed row.
+- Anything shown relative to the present (day headings, "5 minutes ago") reads the time from `useNow`, one shared clock that ticks every minute while the tab is visible; never call `Date.now()` while rendering. Day headings count calendar days in the reader's timezone.
+- The favicon is `public/favicon.svg`; `public/favicon.ico` is a 64px PNG copy of it for browsers that ask for that name. Change both together, and both are listed in `build.rs` `BUNDLED`.
