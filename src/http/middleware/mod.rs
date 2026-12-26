@@ -14,7 +14,7 @@ pub async fn content_security_policy(request: Request, next: Next) -> Response {
     let response = next.run(request).await;
 
     // The framework's debug error page relies on inline styles and scripts
-    if response.status().is_server_error() {
+    if response.status().is_server_error() && laravel::config().app.debug {
         return response;
     }
 

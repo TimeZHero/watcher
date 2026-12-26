@@ -4,6 +4,7 @@ import Alert from '../../components/atoms/Alert';
 import Button from '../../components/atoms/Button';
 import Card from '../../components/atoms/Card';
 import Segmented from '../../components/atoms/Segmented';
+import AuthFields from '../../components/molecules/AuthFields';
 import ConfirmButton from '../../components/molecules/ConfirmButton';
 import FeedBadges from '../../components/molecules/FeedBadges';
 import FeedMeta from '../../components/molecules/FeedMeta';
@@ -13,6 +14,7 @@ import PageHeader from '../../components/molecules/PageHeader';
 import Layout from '../../components/organisms/Layout';
 import ScriptPreviewCard from '../../components/organisms/ScriptPreviewCard';
 import ScriptReference from '../../components/organisms/ScriptReference';
+import { authData } from '../../auth';
 import { COLLECTS_HINT, COLLECTS_OPTIONS } from '../../github';
 import type { EditedFeed, ScriptPreview } from '../../types';
 
@@ -23,7 +25,12 @@ function isPreview(value: unknown): value is ScriptPreview {
 export default function Edit({ feed }: { feed: EditedFeed }) {
     const flashed = usePage().flash.preview;
     const preview = isPreview(flashed) ? flashed : null;
-    const form = useForm({ title: feed.title, script: feed.script ?? '', collects: feed.source.collects });
+    const form = useForm({
+        title: feed.title,
+        script: feed.script ?? '',
+        collects: feed.source.collects,
+        ...authData(feed.auth_kind ?? 'none'),
+    });
     const collects = form.data.collects;
 
     function save(event: FormEvent) {
@@ -38,7 +45,12 @@ export default function Edit({ feed }: { feed: EditedFeed }) {
                     Feeds
                 </Button>
                 <p className="badges">
-                    <FeedBadges source={feed.source} hasScript={feed.script !== null} isPaused={feed.is_paused} />
+                    <FeedBadges
+                        source={feed.source}
+                        hasScript={feed.script !== null}
+                        hasCredentials={feed.auth_kind !== null}
+                        isPaused={feed.is_paused}
+                    />
                 </p>
                 <PageHeader
                     title={feed.title}
@@ -87,6 +99,14 @@ export default function Edit({ feed }: { feed: EditedFeed }) {
                                 />
                             </FormField>
                         )}
+
+                        <AuthFields
+                            data={form.data}
+                            errors={form.errors}
+                            stored={feed.auth_kind}
+                            onKind={(kind) => form.setData('auth_kind', kind)}
+                            onField={(field, value) => form.setData(field, value)}
+                        />
 
                         <FormField
                             label="Script"

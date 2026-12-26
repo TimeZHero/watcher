@@ -171,6 +171,18 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_that_is_not_a_list_of_releases_is_refused() {
+        let repository = Repository {
+            owner: "laravel",
+            name: "rust",
+        };
+
+        let refused = parse(repository, br#"{"message":"Not Found"}"#);
+
+        assert!(matches!(refused, Err(FeedError::NotAFeed)));
+    }
+
+    #[test]
     fn a_github_address_tells_what_it_collects() {
         let repository = Repository {
             owner: "laravel",

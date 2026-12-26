@@ -27,6 +27,7 @@ pub async fn store(Valid(input): Valid<StoreRefresh>) -> laravel::Result<Redirec
             "success",
             format!("Refreshed {}: {kept} kept, {discarded} discarded.", feed.title),
         )?,
+        Refresh::Unchanged => notify("success", format!("Refreshed {}: nothing new.", feed.title))?,
         Refresh::Failed(message) => notify("failure", format!("{}: {message}", feed.title))?,
     }
 

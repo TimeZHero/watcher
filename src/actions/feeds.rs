@@ -6,7 +6,8 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Entry, Feed};
-use crate::support::feed_document::{self, FeedDocument, FeedError, FeedItem};
+use crate::support::feed_credentials::{Change, Credentials, CredentialsError};
+use crate::support::feed_document::{self, FeedDocument, FeedError, FeedItem, Fetched, Validators};
 use crate::support::feed_script::{self, MAX_SCRIPT_CHARACTERS, ScriptError, ScriptFeed, ScriptOutcome};
 use crate::support::github_releases::{self, Collects, Repository};
 use crate::support::html;
@@ -45,7 +46,12 @@ pub struct Import {
 
 #[derive(Debug, PartialEq)]
 pub enum Refresh {
-    Completed { kept: usize, discarded: usize },
+    Completed {
+        kept: usize,
+        discarded: usize,
+    },
+    /// The server said the feed is the one already stored, so nothing was read again.
+    Unchanged,
     Failed(String),
 }
 
@@ -87,7 +93,23 @@ pub enum WatchError {
     #[error("You're already watching that feed.")]
     AlreadyWatched,
     #[error(transparent)]
+    Script(#[from] ScriptError),
+    #[error(transparent)]
+    Credentials(#[from] CredentialsError),
+    #[error(transparent)]
     Unavailable(#[from] FeedError),
+}
+
+/// What a person asks for when they start watching a feed.
+#[derive(Default)]
+pub struct NewFeed<'input> {
+    /// A feed URL or a GitHub repository, as typed.
+    pub input: &'input str,
+    pub collects: Collects,
+    /// Replaces the title the feed gives itself.
+    pub title: Option<&'input str>,
+    pub script: Option<String>,
+    pub credentials: Option<Credentials>,
 }
 
 #[derive(Debug)]
@@ -95,31 +117,48 @@ pub struct Watching {
     pub feed: Feed,
     /// Releases were asked for, but the repository publishes none, so its tags are watched.
     pub tags_instead: bool,
+    /// How storing what the feed served went: its script may fail on the first entries.
+    pub refresh: Refresh,
 }
 
 /// Starts watching what a person typed: a feed URL or a GitHub repository. A repository
 /// that has never published a release is watched through its tags, whatever was asked.
-pub async fn watch(input: &str, collects: Collects) -> laravel::Result<Result<Watching, WatchError>> {
-    let Some(url) = watchable(feed_url(input, collects)) else {
+/// The feed is fetched once, and nothing is stored when it cannot be.
+pub async fn watch(new: NewFeed<'_>) -> laravel::Result<Result<Watching, WatchError>> {
+    let Some(url) = watchable(feed_url(new.input, new.collects)) else {
         return Ok(Err(WatchError::NotAnAddress));
     };
     if is_watched(&url).await? {
         return Ok(Err(WatchError::AlreadyWatched));
     }
 
-    let document = match fetch(&url).await {
-        Ok(document) => document,
+    let script = new.script.filter(|script| !script.trim().is_empty());
+    if let Some(script) = &script
+        && let Err(error) = feed_script::check(script)
+    {
+        return Ok(Err(error.into()));
+    }
+    if new.credentials.is_some()
+        && let Err(error) = Credentials::check_address(&url)
+    {
+        return Ok(Err(error.into()));
+    }
+    let subscription = Subscription {
+        title: new.title,
+        script,
+        credentials: new.credentials,
+    };
+
+    let (document, validators) = match fetch_with_validators(&url, subscription.credentials.as_ref()).await {
+        Ok(fetched) => fetched,
         Err(error) => return Ok(Err(error.into())),
     };
 
-    let tags_url = typed_repository(input.trim())
-        .filter(|_| collects == Collects::Releases && document.items.is_empty())
+    let tags_url = typed_repository(new.input.trim())
+        .filter(|_| new.collects == Collects::Releases && document.items.is_empty())
         .map(|repository| repository.tags_url());
     let Some(tags_url) = tags_url else {
-        return Ok(Ok(Watching {
-            feed: subscribe(&url, document).await?,
-            tags_instead: false,
-        }));
+        return Ok(Ok(subscribe(&url, document, validators, subscription, false).await?));
     };
 
     tracing::info!(
@@ -129,13 +168,17 @@ pub async fn watch(input: &str, collects: Collects) -> laravel::Result<Result<Wa
     if is_watched(&tags_url).await? {
         return Ok(Err(WatchError::AlreadyWatched));
     }
-    match fetch(&tags_url).await {
-        Ok(tags) => Ok(Ok(Watching {
-            feed: subscribe(&tags_url, tags).await?,
-            tags_instead: true,
-        })),
+    match fetch_with_validators(&tags_url, subscription.credentials.as_ref()).await {
+        Ok((tags, validators)) => Ok(Ok(subscribe(&tags_url, tags, validators, subscription, true).await?)),
         Err(error) => Ok(Err(error.into())),
     }
+}
+
+/// What a new feed is created with, besides what its address serves.
+struct Subscription<'input> {
+    title: Option<&'input str>,
+    script: Option<String>,
+    credentials: Option<Credentials>,
 }
 
 fn watchable(url: Option<String>) -> Option<String> {
@@ -146,39 +189,57 @@ async fn is_watched(url: &str) -> laravel::Result<bool> {
     Feed::query().filter(Feed::url.eq(url)).exists().await
 }
 
-async fn fetch(url: &str) -> Result<FeedDocument, FeedError> {
-    feed_document::fetch(url).await.inspect_err(|error| {
-        tracing::warn!(host = feed_document::host(url), %error, "feed could not be fetched");
-    })
+async fn fetch_with_validators(
+    url: &str,
+    credentials: Option<&Credentials>,
+) -> Result<(FeedDocument, Validators), FeedError> {
+    match feed_document::fetch_if_changed(url, &Validators::default(), credentials).await {
+        Ok(Fetched::Changed { document, validators }) => Ok((document, validators)),
+        Ok(Fetched::Unchanged) => Err(FeedError::Status(304)),
+        Err(error) => {
+            tracing::warn!(host = feed_document::host(url), %error, "feed could not be fetched");
+            Err(error)
+        }
+    }
 }
 
-async fn subscribe(url: &str, document: FeedDocument) -> laravel::Result<Feed> {
-    let title = document.title.clone().unwrap_or_else(|| url.to_owned());
-    let feed = create!(Feed {
+async fn subscribe(
+    url: &str,
+    document: FeedDocument,
+    validators: Validators,
+    subscription: Subscription<'_>,
+    tags_instead: bool,
+) -> laravel::Result<Watching> {
+    let title = subscription
+        .title
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
+        .or_else(|| document.title.clone())
+        .unwrap_or_else(|| url.to_owned());
+    let credentials = subscription.credentials.as_ref().map(Credentials::seal).transpose()?;
+    let mut feed = create!(Feed {
         url,
         title: feed_document::truncate(&title, 255),
         site_url: document.site_url.clone(),
-        last_fetched_at: laravel::now(),
+        script: subscription.script,
+        credentials,
     })
     .await?;
-
-    let kept = document.items.len();
-    store(
-        &feed,
-        ScriptOutcome {
-            kept: document.items,
-            discarded: Vec::new(),
-        },
-    )
-    .await?;
-
     tracing::info!(
         feed = feed.id,
         host = feed_document::host(url),
-        kept,
+        authenticated = feed.credentials.is_some(),
         "subscribed to feed"
     );
-    Ok(feed)
+
+    let refresh = apply(&mut feed, document, validators).await?;
+
+    Ok(Watching {
+        feed,
+        tags_instead,
+        refresh,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -191,16 +252,51 @@ pub enum CollectError {
     Unavailable(#[from] FeedError),
 }
 
-/// Moves a GitHub feed between its releases and its tags. Entries the new address still
-/// serves keep their read state; the others are deleted, so tags without a release do
-/// not crowd releases out of the entries a feed keeps.
-pub async fn collect(feed: &mut Feed, collects: Collects) -> laravel::Result<Result<Option<Refresh>, CollectError>> {
+#[derive(Debug, thiserror::Error)]
+pub enum EditError {
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+    #[error(transparent)]
+    Collect(#[from] CollectError),
+    #[error(transparent)]
+    Credentials(#[from] CredentialsError),
+}
+
+/// What an edit changes about a feed; whatever is left out stays as it is.
+#[derive(Default)]
+pub struct FeedChanges<'input> {
+    pub title: Option<&'input str>,
+    /// Replaces the script; empty removes it.
+    pub script: Option<String>,
+    /// For a GitHub feed: what it collects.
+    pub collects: Option<Collects>,
+    pub credentials: Change,
+}
+
+/// The other address of a GitHub feed and what it serves, fetched before anything is changed.
+struct Move {
+    url: String,
+    collects: Collects,
+    document: FeedDocument,
+    validators: Validators,
+}
+
+/// `None` when the feed already collects what was asked for.
+async fn plan_move(
+    feed: &Feed,
+    collects: Collects,
+    credentials: &Result<Option<Credentials>, CredentialsError>,
+) -> laravel::Result<Result<Option<Move>, EditError>> {
     let Some((repository, current)) = github_releases::watched(&feed.url) else {
-        return Ok(Err(CollectError::NotARepository));
+        return Ok(Err(CollectError::NotARepository.into()));
     };
     if current == collects {
         return Ok(Ok(None));
     }
+    let credentials = match credentials {
+        Ok(credentials) => credentials.as_ref(),
+        Err(error) => return Ok(Err(error.clone().into())),
+    };
 
     let url = repository.feed_url(collects);
     if is_watched(&url).await? {
@@ -208,22 +304,33 @@ pub async fn collect(feed: &mut Feed, collects: Collects) -> laravel::Result<Res
             Collects::Releases => "releases",
             Collects::Tags => "tags",
         };
-        return Ok(Err(CollectError::AlreadyWatched(name)));
+        return Ok(Err(CollectError::AlreadyWatched(name).into()));
     }
-    let document = match fetch(&url).await {
-        Ok(document) => document,
-        Err(error) => return Ok(Err(error.into())),
-    };
 
-    rekey(feed, &document.items).await?;
+    Ok(match fetch_with_validators(&url, credentials).await {
+        Ok((document, validators)) => Ok(Some(Move {
+            url,
+            collects,
+            document,
+            validators,
+        })),
+        Err(error) => Err(CollectError::from(error).into()),
+    })
+}
+
+/// Moves a GitHub feed between its releases and its tags. Entries the new address still
+/// serves keep their read state; the others are deleted, so tags without a release do
+/// not crowd releases out of the entries a feed keeps.
+async fn carry_out(feed: &mut Feed, planned: Move) -> laravel::Result<Refresh> {
+    rekey(feed, &planned.document.items).await?;
     update!(feed {
-        url,
-        site_url: document.site_url.clone(),
+        url: planned.url,
+        site_url: planned.document.site_url.clone(),
     })
     .await?;
-    tracing::info!(feed = feed.id, ?collects, "feed moved to another github address");
+    tracing::info!(feed = feed.id, collects = ?planned.collects, "feed moved to another github address");
 
-    Ok(Ok(Some(apply(feed, document).await?)))
+    apply(feed, planned.document, planned.validators).await
 }
 
 /// The two GitHub addresses identify an entry differently but link to the same page.
@@ -251,16 +358,37 @@ async fn rekey(feed: &Feed, items: &[FeedItem]) -> laravel::Result<()> {
 
 /// Fetches the feed, runs its script and stores the result. A feed that cannot be
 /// fetched or whose script fails keeps its entries and records why in `last_error`.
+/// A feed the server says did not change since it was last stored is not read again.
 pub async fn refresh(feed: &mut Feed) -> laravel::Result<Refresh> {
     tracing::info!(feed = feed.id, host = feed_document::host(&feed.url), "refreshing feed");
+    let known = Validators {
+        etag: feed.etag.clone(),
+        last_modified: feed.last_modified.clone(),
+    };
+    let credentials = match Credentials::open_stored(feed.credentials.as_deref()) {
+        Ok(credentials) => credentials,
+        Err(error) => return fail(feed, error.to_string()).await,
+    };
 
-    match feed_document::fetch(&feed.url).await {
-        Ok(document) => apply(feed, document).await,
+    match feed_document::fetch_if_changed(&feed.url, &known, credentials.as_ref()).await {
+        Ok(Fetched::Changed { document, validators }) => apply(feed, document, validators).await,
+        Ok(Fetched::Unchanged) => {
+            update!(feed {
+                last_error: None::<String>,
+                last_fetched_at: laravel::now(),
+            })
+            .await?;
+            tracing::info!(feed = feed.id, "feed refreshed: unchanged");
+
+            Ok(Refresh::Unchanged)
+        }
         Err(error) => fail(feed, error.to_string()).await,
     }
 }
 
-async fn apply(feed: &mut Feed, document: FeedDocument) -> laravel::Result<Refresh> {
+/// The validators are stored only here, with the entries they stand for: a feed whose
+/// script failed is read again next time.
+async fn apply(feed: &mut Feed, document: FeedDocument, validators: Validators) -> laravel::Result<Refresh> {
     let outcome = match filter(&ScriptFeed::from(&*feed), feed.script.as_deref(), document) {
         Ok(outcome) => outcome,
         Err(message) => return fail(feed, message).await,
@@ -271,6 +399,8 @@ async fn apply(feed: &mut Feed, document: FeedDocument) -> laravel::Result<Refre
     update!(feed {
         last_error: None::<String>,
         last_fetched_at: laravel::now(),
+        etag: validators.etag,
+        last_modified: validators.last_modified,
     })
     .await?;
 
@@ -302,13 +432,20 @@ pub async fn pause(feed: &mut Feed) -> laravel::Result<()> {
 
 /// Lets the feed be refreshed again and catches it up at once.
 pub async fn resume(feed: &mut Feed) -> laravel::Result<Refresh> {
+    unpause(feed).await?;
+
+    refresh(feed).await
+}
+
+/// Lets the feed be refreshed again without fetching it, for a caller that just did or is about to.
+pub async fn unpause(feed: &mut Feed) -> laravel::Result<()> {
     update!(feed {
         paused_at: None::<Timestamp>
     })
     .await?;
     tracing::info!(feed = feed.id, "feed resumed");
 
-    refresh(feed).await
+    Ok(())
 }
 
 /// Refreshes the feeds that have gone `REFRESH_AFTER_HOURS` without one. Checked often and
@@ -340,32 +477,73 @@ pub async fn refresh_all() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Renames the feed and replaces its script. A changed script is applied at once
-/// by refreshing; a script that does not compile changes nothing.
-pub async fn edit(
-    feed: &mut Feed,
-    title: Option<&str>,
-    script: Option<String>,
-) -> laravel::Result<Result<Option<Refresh>, ScriptError>> {
-    let script = script.filter(|script| !script.trim().is_empty());
-
+/// Renames the feed, replaces its script or its credentials and, for a GitHub feed, changes
+/// what it collects. Nothing is saved when the script does not compile, the credentials are
+/// not usable or the feed cannot be moved. Whatever changed, the feed is fetched at most once.
+pub async fn edit(feed: &mut Feed, changes: FeedChanges<'_>) -> laravel::Result<Result<Option<Refresh>, EditError>> {
+    let script = changes.script.filter(|script| !script.trim().is_empty());
     if let Some(script) = &script
         && let Err(error) = feed_script::check(script)
     {
-        return Ok(Err(error));
+        return Ok(Err(error.into()));
     }
 
+    let credentials = match &changes.credentials {
+        Change::Keep => Credentials::open_stored(feed.credentials.as_deref()),
+        Change::Remove => Ok(None),
+        Change::Replace(credentials) => match Credentials::check_address(&feed.url) {
+            Ok(()) => Ok(Some(credentials.clone())),
+            Err(error) => return Ok(Err(error.into())),
+        },
+    };
+    let planned = match changes.collects {
+        Some(collects) => match plan_move(feed, collects, &credentials).await? {
+            Ok(planned) => planned,
+            Err(error) => return Ok(Err(error)),
+        },
+        None => None,
+    };
+
     let script_changed = script != feed.script;
-    let title = title
+    let credentials_changed = changes.credentials != Change::Keep;
+    let sealed = match &changes.credentials {
+        Change::Keep => feed.credentials.clone(),
+        Change::Remove => None,
+        Change::Replace(credentials) => Some(credentials.seal()?),
+    };
+    let title = changes
+        .title
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map_or_else(|| feed.title.clone(), |title| feed_document::truncate(title, 255));
-    update!(feed { title, script }).await?;
-    tracing::info!(feed = feed.id, script_changed, "feed updated");
+    update!(feed {
+        title,
+        script,
+        credentials: sealed,
+    })
+    .await?;
+    tracing::info!(
+        feed = feed.id,
+        script_changed,
+        credentials_changed,
+        moved = planned.is_some(),
+        "feed updated"
+    );
 
-    if !script_changed {
+    if let Some(planned) = planned {
+        return Ok(Ok(Some(carry_out(feed, planned).await?)));
+    }
+    if !script_changed && !credentials_changed {
         return Ok(Ok(None));
     }
+
+    // The stored entries were chosen by the old script or served to the old credentials,
+    // so the feed is read again even if it did not change
+    update!(feed {
+        etag: None::<String>,
+        last_modified: None::<String>,
+    })
+    .await?;
 
     Ok(Ok(Some(refresh(feed).await?)))
 }
@@ -428,12 +606,21 @@ pub async fn import(watchlist: Watchlist) -> laravel::Result<Import> {
         }
 
         if let Some(mut feed) = Feed::query().filter(Feed::url.eq(&url)).first().await? {
-            if let Err(error) = edit(&mut feed, listed.title.as_deref(), script).await? {
-                import.skipped.push(format!("{label}: {error}"));
-                continue;
-            }
+            let changes = FeedChanges {
+                title: listed.title.as_deref(),
+                script,
+                ..FeedChanges::default()
+            };
+            let refreshed = match edit(&mut feed, changes).await? {
+                Ok(refresh) => refresh.is_some(),
+                Err(error) => {
+                    import.skipped.push(format!("{label}: {error}"));
+                    continue;
+                }
+            };
             match listed.paused {
                 Some(true) if feed.paused_at.is_none() => pause(&mut feed).await?,
+                Some(false) if feed.paused_at.is_some() && refreshed => unpause(&mut feed).await?,
                 Some(false) if feed.paused_at.is_some() => {
                     resume(&mut feed).await?;
                 }
@@ -471,8 +658,12 @@ pub async fn import(watchlist: Watchlist) -> laravel::Result<Import> {
 }
 
 /// What a script would keep and discard of what the address serves right now, without storing anything.
-pub async fn preview(feed: &ScriptFeed, script: &str) -> Result<ScriptOutcome, String> {
-    let document = feed_document::fetch(&feed.url)
+pub async fn preview(
+    feed: &ScriptFeed,
+    credentials: Option<&Credentials>,
+    script: &str,
+) -> Result<ScriptOutcome, String> {
+    let document = feed_document::fetch(&feed.url, credentials)
         .await
         .map_err(|error| error.to_string())?;
 
@@ -504,11 +695,8 @@ async fn prune(feed: &Feed) -> laravel::Result<()> {
         .order_by(col("id").desc())
         .limit(MAX_OVERFLOW)
         .offset(ENTRIES_PER_FEED as u64)
-        .get()
-        .await?
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect();
+        .pluck(Entry::id)
+        .await?;
 
     if !overflow.is_empty() {
         Entry::query().filter(Entry::id.is_in(&overflow)).delete().await?;

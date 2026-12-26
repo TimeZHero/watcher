@@ -6,8 +6,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::actions::feeds::{self, MAX_WATCHLIST_FEEDS, Refresh, Watching, Watchlist};
+use crate::actions::feeds::{self, FeedChanges, MAX_WATCHLIST_FEEDS, NewFeed, Refresh, Watching, Watchlist};
 use crate::models::{Entry, Feed};
+use crate::support::feed_credentials::{Change, Credentials, Parts};
 use crate::support::feed_document::{FeedItem, MAX_URL_CHARACTERS};
 use crate::support::feed_script::{MAX_SCRIPT_CHARACTERS, ScriptFeed};
 use crate::support::github_releases::{self, Collects};
@@ -25,7 +26,9 @@ A script is Rhai and runs once per entry. It sees `entry` (`title`, `url`, `auth
 
 Examples: `!entry.prerelease` discards GitHub pre-releases; `!entry.title.to_lower().contains("-rc")` discards by title.
 
-Call `preview_script` before saving a script to check what it keeps and discards."#;
+Call `preview_script` before saving a script to check what it keeps and discards.
+
+A feed that is not public takes `auth` (basic, bearer or a custom header). Credentials are stored encrypted and never returned: ask the user for them, do not guess, and do not put a secret in the feed address instead."#;
 
 /// Answers one message per line until standard input closes. Standard output carries
 /// nothing but protocol messages; logs go to standard error.
@@ -106,6 +109,20 @@ fn tool_definitions() -> Value {
         "description": "For a GitHub repository: its published releases (the default) or every tag.",
     });
 
+    let auth = json!({
+        "type": "object",
+        "description": "What the feed needs to be sent with every request. Only for https addresses. Stored encrypted and never returned: feeds only say `authenticated`. `kind` none removes stored credentials.",
+        "properties": {
+            "kind": { "type": "string", "enum": ["none", "basic", "bearer", "header"] },
+            "username": { "type": "string", "description": "For basic." },
+            "password": { "type": "string", "description": "For basic." },
+            "token": { "type": "string", "description": "For bearer." },
+            "name": { "type": "string", "description": "For header: the header's name, such as X-API-Key." },
+            "value": { "type": "string", "description": "For header." },
+        },
+        "required": ["kind"],
+    });
+
     json!([
         {
             "name": "list_feeds",
@@ -122,6 +139,7 @@ fn tool_definitions() -> Value {
                     "title": { "type": "string", "description": "Replaces the title the feed gives itself." },
                     "script": script,
                     "collects": collects,
+                    "auth": auth,
                 },
                 "required": ["url"],
             },
@@ -146,6 +164,7 @@ fn tool_definitions() -> Value {
                     "script": script,
                     "collects": collects,
                     "paused": { "type": "boolean" },
+                    "auth": auth,
                 },
                 "required": ["feed_id"],
             },
@@ -275,6 +294,7 @@ async fn list_feeds() -> laravel::Result<ToolOutcome> {
                 "url": feed.url,
                 "site_url": feed.site_url,
                 "script": feed.script,
+                "authenticated": feed.credentials.is_some(),
                 "paused": feed.paused_at.is_some(),
                 "entries": feed.entries.count(),
                 "unread": unread,
@@ -294,6 +314,7 @@ struct AddFeed {
     script: Option<String>,
     #[serde(default)]
     collects: Collects,
+    auth: Option<Parts>,
 }
 
 async fn add_feed(arguments: AddFeed) -> laravel::Result<ToolOutcome> {
@@ -301,25 +322,27 @@ async fn add_feed(arguments: AddFeed) -> laravel::Result<ToolOutcome> {
         return Ok(Err(refusal));
     }
 
-    let Watching { mut feed, tags_instead } = match feeds::watch(&arguments.url, arguments.collects).await? {
+    let credentials = match arguments.auth.unwrap_or_default().credentials() {
+        Ok(credentials) => credentials,
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let new = NewFeed {
+        input: &arguments.url,
+        collects: arguments.collects,
+        title: arguments.title.as_deref(),
+        script: arguments.script,
+        credentials,
+    };
+    let Watching {
+        feed,
+        tags_instead,
+        refresh,
+    } = match feeds::watch(new).await? {
         Ok(watching) => watching,
         Err(error) => return Ok(Err(error.to_string())),
     };
 
-    let refresh = if arguments.title.is_some() || arguments.script.is_some() {
-        match feeds::edit(&mut feed, arguments.title.as_deref(), arguments.script).await? {
-            Ok(refresh) => refresh,
-            // The feed is new: leaving it behind would make the same call fail as already watched
-            Err(error) => {
-                feeds::unsubscribe(feed).await?;
-                return Ok(Err(error.to_string()));
-            }
-        }
-    } else {
-        None
-    };
-
-    let mut summary = feed_summary(&feed, refresh.as_ref());
+    let mut summary = feed_summary(&feed, Some(&refresh));
     summary["tags_instead"] = json!(tags_instead);
     Ok(Ok(summary))
 }
@@ -336,29 +359,37 @@ async fn preview_script(arguments: PreviewScript) -> laravel::Result<ToolOutcome
         return Ok(Err(refusal));
     }
 
-    let feed = match (arguments.feed_id, arguments.url) {
+    let (feed, credentials) = match (arguments.feed_id, arguments.url) {
         (Some(feed_id), _) => match Feed::find(feed_id).await? {
-            Some(feed) => ScriptFeed::from(&feed),
+            Some(feed) => match Credentials::open_stored(feed.credentials.as_deref()) {
+                Ok(credentials) => (ScriptFeed::from(&feed), credentials),
+                Err(error) => return Ok(Err(error.to_string())),
+            },
             None => return Ok(Err(no_feed(feed_id))),
         },
         (None, Some(input)) => {
             match feeds::feed_url(&input, Collects::default()).filter(|url| url.chars().count() <= MAX_URL_CHARACTERS) {
-                Some(url) => ScriptFeed {
-                    title: url.clone(),
-                    url,
-                },
+                Some(url) => (
+                    ScriptFeed {
+                        title: url.clone(),
+                        url,
+                    },
+                    None,
+                ),
                 None => return Ok(Err(feeds::WatchError::NotAnAddress.to_string())),
             }
         }
         (None, None) => return Ok(Err("Give either feed_id or url.".to_owned())),
     };
 
-    Ok(feeds::preview(&feed, &arguments.script).await.map(|outcome| {
-        json!({
-            "kept": outcome.kept.iter().map(item_summary).collect::<Vec<_>>(),
-            "discarded": outcome.discarded.iter().map(item_summary).collect::<Vec<_>>(),
-        })
-    }))
+    Ok(feeds::preview(&feed, credentials.as_ref(), &arguments.script)
+        .await
+        .map(|outcome| {
+            json!({
+                "kept": outcome.kept.iter().map(item_summary).collect::<Vec<_>>(),
+                "discarded": outcome.discarded.iter().map(item_summary).collect::<Vec<_>>(),
+            })
+        }))
 }
 
 #[derive(Deserialize)]
@@ -368,6 +399,7 @@ struct UpdateFeed {
     script: Option<String>,
     collects: Option<Collects>,
     paused: Option<bool>,
+    auth: Option<Parts>,
 }
 
 async fn update_feed(arguments: UpdateFeed) -> laravel::Result<ToolOutcome> {
@@ -379,28 +411,39 @@ async fn update_feed(arguments: UpdateFeed) -> laravel::Result<ToolOutcome> {
         return Ok(Err(no_feed(arguments.feed_id)));
     };
 
-    let moved = match arguments.collects {
-        Some(collects) => match feeds::collect(&mut feed, collects).await? {
-            Ok(refresh) => refresh,
-            Err(error) => return Ok(Err(error.to_string())),
-        },
-        None => None,
+    // A tool call spells credentials out in full: there is no form to leave empty
+    let credentials = match arguments.auth.map(Parts::credentials).transpose() {
+        Ok(None) => Change::Keep,
+        Ok(Some(None)) => Change::Remove,
+        Ok(Some(Some(credentials))) => Change::Replace(credentials),
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let changes = FeedChanges {
+        title: arguments.title.as_deref(),
+        script: arguments.script.or_else(|| feed.script.clone()),
+        collects: arguments.collects,
+        credentials,
+    };
+    let refresh = match feeds::edit(&mut feed, changes).await? {
+        Ok(refresh) => refresh,
+        Err(error) => return Ok(Err(error.to_string())),
     };
 
-    let moved = match arguments.paused {
+    let refresh = match arguments.paused {
         Some(true) if feed.paused_at.is_none() => {
             feeds::pause(&mut feed).await?;
-            moved
+            refresh
+        }
+        // Resuming catches the feed up, unless saving the change above already fetched it
+        Some(false) if feed.paused_at.is_some() && refresh.is_some() => {
+            feeds::unpause(&mut feed).await?;
+            refresh
         }
         Some(false) if feed.paused_at.is_some() => Some(feeds::resume(&mut feed).await?),
-        _ => moved,
+        _ => refresh,
     };
 
-    let script = arguments.script.or_else(|| feed.script.clone());
-    Ok(feeds::edit(&mut feed, arguments.title.as_deref(), script)
-        .await?
-        .map(|refresh| feed_summary(&feed, refresh.or(moved).as_ref()))
-        .map_err(|error| error.to_string()))
+    Ok(Ok(feed_summary(&feed, refresh.as_ref())))
 }
 
 #[derive(Deserialize)]
@@ -500,6 +543,7 @@ fn no_feed(feed_id: i64) -> String {
 fn feed_summary(feed: &Feed, refresh: Option<&Refresh>) -> Value {
     let refresh = refresh.map(|refresh| match refresh {
         Refresh::Completed { kept, discarded } => json!({ "kept": kept, "discarded": discarded }),
+        Refresh::Unchanged => json!({ "unchanged": true }),
         Refresh::Failed(message) => json!({ "error": message }),
     });
 
@@ -509,6 +553,7 @@ fn feed_summary(feed: &Feed, refresh: Option<&Refresh>) -> Value {
         "url": feed.url,
         "collects": github_releases::watched(&feed.url).map(|(_, collects)| collects),
         "script": feed.script,
+        "authenticated": feed.credentials.is_some(),
         "paused": feed.paused_at.is_some(),
         "last_error": feed.last_error,
         "refresh": refresh,

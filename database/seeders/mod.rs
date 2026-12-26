@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 
 use crate::models::{Entry, Feed};
+use crate::support::feed_credentials::Credentials;
 
 const DISCARD_PRERELEASES: &str = "// Skip release candidates, betas and alphas\n!entry.prerelease\n";
 
@@ -41,6 +42,21 @@ pub async fn database() -> laravel::Result<()> {
         None,
         Some("The address could not be reached."),
     )
+    .await?;
+
+    let mut private = feed(
+        "https://example.invalid/private.xml",
+        "Private feed (signed in)",
+        None,
+        Some("The address could not be reached."),
+    )
+    .await?;
+    let seeded_credentials = Credentials::Bearer {
+        token: "seeded-token".to_owned(),
+    };
+    update!(private {
+        credentials: Some(seeded_credentials.seal()?)
+    })
     .await?;
 
     entry(&releases, "seed-unread", "Seeded unread entry", false).await?;

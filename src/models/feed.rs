@@ -13,6 +13,12 @@ pub struct Feed {
     pub script: Option<String>,
     pub last_fetched_at: Option<Timestamp>,
     pub last_error: Option<String>,
+    /// What the server last said identifies the feed's current version; see `feed_document::Validators`.
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    /// Encrypted `feed_credentials::Credentials`, sent with every request for the feed.
+    #[serde(skip)]
+    pub credentials: Option<String>,
     /// Set while the owner has stopped the feed from being refreshed.
     pub paused_at: Option<Timestamp>,
     pub created_at: Timestamp,

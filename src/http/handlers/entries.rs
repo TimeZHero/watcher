@@ -64,27 +64,32 @@ pub async fn index(Query(filters): Query<EntryFilters>) -> laravel::Result<Page>
         query = query.filter(Entry::read_at.is_null());
     }
 
-    let entries = query
-        .order_by(Entry::published_at.desc())
-        .order_by(Entry::id.desc())
-        .paginate(ENTRIES_PER_PAGE)
-        .await?
-        .with_query_string()
-        .map(|entry| EntryRow {
-            id: entry.id,
-            is_read: entry.read_at.is_some(),
-            feed_id: entry.feed_id,
-            feed_title: entry.feed.title.clone(),
-            feed_site_url: entry.feed.site_url.clone(),
-            title: entry.title,
-            url: entry.url,
-            author: entry.author,
-            content: entry.content,
-            published_at: entry.published_at,
-        });
+    // Lazy: marking an entry read reloads only the counts, and must not pay for the list
+    let entries = inertia::lazy(async move || {
+        let page = query
+            .order_by(Entry::published_at.desc())
+            .order_by(Entry::id.desc())
+            .paginate(ENTRIES_PER_PAGE)
+            .await?
+            .with_query_string()
+            .map(|entry| EntryRow {
+                id: entry.id,
+                is_read: entry.read_at.is_some(),
+                feed_id: entry.feed_id,
+                feed_title: entry.feed.title.clone(),
+                feed_site_url: entry.feed.site_url.clone(),
+                title: entry.title,
+                url: entry.url,
+                author: entry.author,
+                content: entry.content,
+                published_at: entry.published_at,
+            });
+
+        Ok::<_, laravel::Error>(page)
+    });
 
     Ok(inertia::render(
         "Entries/Index",
-        props! { feeds, entries, total_unread, selected_feed, shows_read },
+        props! { feeds, entries => entries, total_unread, selected_feed, shows_read },
     ))
 }

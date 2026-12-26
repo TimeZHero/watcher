@@ -82,8 +82,8 @@ fn engine() -> Engine {
     engine.set_max_call_levels(32);
     engine.set_max_expr_depths(64, 32);
     engine.set_max_string_size(1_000_000);
-    engine.set_max_array_size(10_000);
-    engine.set_max_map_size(1_000);
+    engine.set_max_array_size(1_000);
+    engine.set_max_map_size(500);
     engine.on_print(|text| tracing::debug!(output = text, "feed script print"));
     engine.on_debug(|text, _, position| tracing::debug!(output = text, %position, "feed script debug"));
 

@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::actions;
 use crate::models::Feed;
+use crate::support::feed_credentials::Credentials;
 use crate::support::feed_script::ScriptFeed;
 
 #[laravel::input]
@@ -25,7 +26,11 @@ struct Preview {
 pub async fn store(feed: Feed, Valid(input): Valid<PreviewScript>) -> laravel::Result<Redirect> {
     let script = input.script.unwrap_or_default();
 
-    let preview = match actions::feeds::preview(&ScriptFeed::from(&feed), &script).await {
+    let outcome = match Credentials::open_stored(feed.credentials.as_deref()) {
+        Ok(credentials) => actions::feeds::preview(&ScriptFeed::from(&feed), credentials.as_ref(), &script).await,
+        Err(error) => Err(error.to_string()),
+    };
+    let preview = match outcome {
         Ok(outcome) => Preview {
             kept: outcome.kept.into_iter().map(|item| item.title).collect(),
             discarded: outcome.discarded.into_iter().map(|item| item.title).collect(),

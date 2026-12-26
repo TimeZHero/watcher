@@ -1,3 +1,5 @@
+import type { AuthKind } from './auth';
+
 export type Collects = 'releases' | 'tags';
 
 export interface Source {
@@ -44,6 +46,7 @@ export interface Feed {
     source: Source;
     site_url: string | null;
     has_script: boolean;
+    has_credentials: boolean;
     is_paused: boolean;
     entries: number;
     last_fetched_at: string | null;
@@ -56,6 +59,8 @@ export interface EditedFeed {
     source: Source;
     site_url: string | null;
     script: string | null;
+    /** How the feed signs in; the credentials themselves never reach the page. */
+    auth_kind: AuthKind | null;
     is_paused: boolean;
     last_fetched_at: string | null;
     last_error: string | null;

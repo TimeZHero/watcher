@@ -34,10 +34,10 @@ async fn install(console: &mut Console) -> laravel::Result<u8> {
 
     let domain = format!("gui/{}", user_id()?);
     // Fails when the agent is not loaded yet, which is the first install
-    let _ = Command::new("launchctl")
+    let _ = Command::new("/bin/launchctl")
         .args(["bootout", &format!("{domain}/{LABEL}")])
         .output();
-    let loaded = Command::new("launchctl")
+    let loaded = Command::new("/bin/launchctl")
         .args(["bootstrap", &domain])
         .arg(&agent)
         .status()?;
@@ -63,7 +63,7 @@ async fn uninstall(console: &mut Console) -> laravel::Result<u8> {
         return Ok(1);
     };
 
-    let _ = Command::new("launchctl")
+    let _ = Command::new("/bin/launchctl")
         .args(["bootout", &format!("gui/{}/{LABEL}", user_id()?)])
         .output();
     let agent = agents.join(format!("{LABEL}.plist"));
@@ -91,7 +91,7 @@ fn locations(console: &mut Console) -> Option<(std::path::PathBuf, std::path::Pa
 }
 
 fn user_id() -> laravel::Result<String> {
-    let output = Command::new("id").arg("-u").output()?;
+    let output = Command::new("/usr/bin/id").arg("-u").output()?;
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
@@ -144,5 +144,13 @@ mod tests {
         assert!(definition.contains("<string>/Users/a&amp;b/Library/Application Support/watcher/bin/watcher</string>"));
         assert!(definition.contains("<key>KeepAlive</key>\n    <true/>"));
         assert!(definition.contains("<key>RunAtLoad</key>\n    <true/>"));
+    }
+
+    #[test]
+    fn markup_in_a_path_cannot_add_to_the_definition() {
+        let definition = agent_definition(Path::new("/tmp/</string><string>-x"), Path::new("/tmp/launchd.log"));
+
+        assert!(definition.contains("<string>/tmp/&lt;/string&gt;&lt;string&gt;-x</string>"));
+        assert_eq!(definition.matches("<string>").count(), 5);
     }
 }

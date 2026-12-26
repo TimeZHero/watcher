@@ -45,7 +45,12 @@ export default function FeedItem({ feed }: { feed: Feed }) {
             >
                 <span className="feed-title">
                     {feed.title}
-                    <FeedBadges source={feed.source} hasScript={feed.has_script} isPaused={feed.is_paused} />
+                    <FeedBadges
+                        source={feed.source}
+                        hasScript={feed.has_script}
+                        hasCredentials={feed.has_credentials}
+                        isPaused={feed.is_paused}
+                    />
                 </span>
                 <FeedMeta source={feed.source} entries={feed.entries} lastFetchedAt={feed.last_fetched_at} />
                 {feed.last_error !== null && <Alert kind="failure">{feed.last_error}</Alert>}

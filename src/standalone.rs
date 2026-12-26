@@ -12,13 +12,16 @@ include!(concat!(env!("OUT_DIR"), "/bundled_files.rs"));
 
 pub const PORT: u16 = 4747;
 const PREPARED: &str = "WATCHER_PREPARED";
-const DEFAULTS: [(&str, &str); 12] = [
-    ("APP_NAME", "Watcher"),
+/// What the lack of a sign-in rests on, so the environment a release is started from cannot change it:
+/// production checks the request's host, and loopback keeps other machines out.
+const FORCED: [(&str, &str); 3] = [
     ("APP_ENV", "production"),
     ("APP_DEBUG", "false"),
-    ("APP_URL", "http://localhost:4747"),
-    // Loopback only: nothing signs the user in, so the app must not be reachable from the network
     ("SERVER_HOST", "127.0.0.1"),
+];
+const DEFAULTS: [(&str, &str); 9] = [
+    ("APP_NAME", "Watcher"),
+    ("APP_URL", "http://localhost:4747"),
     ("SERVER_PORT", "4747"),
     (
         "DATABASE_URL",
@@ -38,17 +41,31 @@ pub fn is_standalone() -> bool {
 
 /// Where a release binary keeps its database, key, logs and unpacked pages.
 pub fn home() -> Option<PathBuf> {
-    if let Some(home) = std::env::var_os("WATCHER_HOME") {
-        return Some(PathBuf::from(home));
+    data_folder(
+        std::env::var_os("WATCHER_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn data_folder(
+    chosen: Option<PathBuf>,
+    account: Option<PathBuf>,
+    data_home: Option<PathBuf>,
+    is_macos: bool,
+) -> Option<PathBuf> {
+    if chosen.is_some() {
+        return chosen;
     }
 
-    let account = PathBuf::from(std::env::var_os("HOME")?);
+    let account = account?;
 
-    Some(if cfg!(target_os = "macos") {
+    Some(if is_macos {
         account.join("Library/Application Support/watcher")
     } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map_or_else(|| account.join(".local/share"), PathBuf::from)
+        data_home
+            .unwrap_or_else(|| account.join(".local/share"))
             .join("watcher")
     })
 }
@@ -64,11 +81,14 @@ pub fn prepare() -> io::Result<()> {
     fs::create_dir_all(home.join("storage/app"))?;
     fs::create_dir_all(home.join("storage/logs"))?;
     fs::set_permissions(&home, Permissions::from_mode(0o700))?;
-    unpack(&home)?;
+    unpack(&home, BUNDLED_FILES)?;
 
     std::env::set_current_dir(&home)?;
     // SAFETY: no other thread exists yet; the runtime starts after `prepare` returns.
     unsafe {
+        for (name, value) in FORCED {
+            std::env::set_var(name, value);
+        }
         for (name, value) in DEFAULTS {
             if std::env::var_os(name).is_none() {
                 std::env::set_var(name, value);
@@ -92,13 +112,13 @@ pub fn prepare() -> io::Result<()> {
 }
 
 /// Replaces the pages of an older release: built files carry a hash in their name, so they pile up otherwise.
-fn unpack(home: &Path) -> io::Result<()> {
+fn unpack(home: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
     match fs::remove_dir_all(home.join("public/build")) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
 
-    for (path, contents) in BUNDLED_FILES {
+    for (path, contents) in files {
         let target = home.join(path);
         if let Some(folder) = target.parent() {
             fs::create_dir_all(folder)?;
@@ -130,5 +150,122 @@ fn run_own(arguments: &[&str]) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::other(format!("`watcher {}` failed", arguments.join(" "))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own per test, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("watcher-test-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+
+            Self(folder)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_chosen_data_folder_wins() {
+        let folder = data_folder(Some("/data".into()), Some("/Users/me".into()), None, true);
+
+        assert_eq!(folder, Some(PathBuf::from("/data")));
+    }
+
+    #[test]
+    fn the_data_folder_follows_the_platform() {
+        let account = Some(PathBuf::from("/home/me"));
+
+        assert_eq!(
+            data_folder(None, account.clone(), None, true),
+            Some(PathBuf::from("/home/me/Library/Application Support/watcher"))
+        );
+        assert_eq!(
+            data_folder(None, account.clone(), None, false),
+            Some(PathBuf::from("/home/me/.local/share/watcher"))
+        );
+        assert_eq!(
+            data_folder(None, account, Some("/xdg".into()), false),
+            Some(PathBuf::from("/xdg/watcher"))
+        );
+    }
+
+    #[test]
+    fn without_an_account_there_is_no_data_folder() {
+        assert_eq!(data_folder(None, None, Some("/xdg".into()), false), None);
+    }
+
+    #[test]
+    fn a_debug_build_is_not_standalone_and_prepares_nothing() {
+        assert!(!is_standalone());
+        assert!(prepare().is_ok());
+    }
+
+    #[test]
+    fn unpacking_replaces_the_pages_of_an_older_release() {
+        let scratch = Scratch::new("unpack");
+        let stale = scratch.0.join("public/build/assets/app-old.js");
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, "old").unwrap();
+
+        unpack(
+            &scratch.0,
+            &[
+                ("public/build/assets/app-new.js", b"new"),
+                ("resources/views/app.html", b"<html>"),
+            ],
+        )
+        .unwrap();
+
+        assert!(!stale.exists());
+        assert_eq!(
+            fs::read(scratch.0.join("public/build/assets/app-new.js")).unwrap(),
+            b"new"
+        );
+        assert_eq!(fs::read(scratch.0.join("resources/views/app.html")).unwrap(), b"<html>");
+    }
+
+    #[test]
+    fn unpacking_into_an_empty_folder_works() {
+        let scratch = Scratch::new("unpack-empty");
+
+        unpack(&scratch.0, &[("public/favicon.svg", b"<svg/>")]).unwrap();
+
+        assert!(scratch.0.join("public/favicon.svg").exists());
+    }
+
+    #[test]
+    fn only_a_filled_in_key_counts() {
+        let scratch = Scratch::new("key");
+        assert!(!has_key(&scratch.0));
+
+        fs::write(scratch.0.join(".env"), "APP_NAME=Watcher\nAPP_KEY=\n").unwrap();
+        assert!(!has_key(&scratch.0));
+
+        fs::write(scratch.0.join(".env"), "APP_NAME=Watcher\nAPP_KEY=base64:abc\n").unwrap();
+        assert!(has_key(&scratch.0));
+    }
+
+    #[test]
+    fn a_release_is_always_production_on_loopback() {
+        assert!(FORCED.contains(&("SERVER_HOST", "127.0.0.1")));
+        assert!(FORCED.contains(&("APP_ENV", "production")));
+        assert!(FORCED.contains(&("APP_DEBUG", "false")));
+        assert!(
+            DEFAULTS
+                .iter()
+                .all(|(name, _)| FORCED.iter().all(|(forced, _)| forced != name))
+        );
     }
 }

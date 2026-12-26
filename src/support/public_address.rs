@@ -47,13 +47,55 @@ pub fn guard(transport: ClientBuilder) -> ClientBuilder {
         }))
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("a request carrying credentials is not redirected to another site")]
+pub struct RedirectedElsewhere;
+
+/// `guard` for a request that carries credentials: a redirect is followed only within the
+/// site the credentials were given for, so another site never receives them.
+pub fn guard_within_site(transport: ClientBuilder) -> ClientBuilder {
+    guard(transport).redirect(Policy::custom(|attempt| {
+        let stays = attempt
+            .previous()
+            .first()
+            .is_some_and(|asked| is_same_site(asked, attempt.url()));
+
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if stays && allows(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error(RedirectedElsewhere)
+        }
+    }))
+}
+
+fn is_same_site(asked: &Url, next: &Url) -> bool {
+    asked.scheme() == next.scheme()
+        && asked.host_str() == next.host_str()
+        && asked.port_or_known_default() == next.port_or_known_default()
+}
+
+pub fn is_redirect_elsewhere(error: &(dyn std::error::Error + 'static)) -> bool {
+    caused_by::<RedirectedElsewhere>(error)
+}
+
 pub fn is_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
+    caused_by::<InternalAddress>(error)
+}
+
+fn caused_by<Cause: std::error::Error + 'static>(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(error) = current {
-        if error.is::<InternalAddress>() {
+        if error.is::<Cause>() {
             return true;
         }
-        current = error.source();
+        // An I/O error hides the error it wraps from `source`
+        let wrapped_by_io = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .map(|wrapped| wrapped as &(dyn std::error::Error + 'static));
+        current = wrapped_by_io.or_else(|| error.source());
     }
 
     false
@@ -90,6 +132,7 @@ fn is_public_v4(address: Ipv4Addr) -> bool {
         || first >= 240
         || (first == 100 && (64..128).contains(&second))
         || (first == 192 && second == 0 && third == 0)
+        || (first == 192 && second == 88 && third == 99)
         || (first == 198 && (18..20).contains(&second)))
 }
 
@@ -110,9 +153,14 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
     let is_local_nat64 = segments[..3] == [0x64, 0xff9b, 1];
     let is_unique_local = segments[0] & 0xfe00 == 0xfc00;
     let is_link_local = segments[0] & 0xffc0 == 0xfe80;
+    let is_site_local = segments[0] & 0xffc0 == 0xfec0;
     let is_documentation = segments[..2] == [0x2001, 0xdb8];
+    // 6to4 and Teredo tunnel to an IPv4 address this check never sees
+    let is_tunnel = segments[0] == 0x2002 || segments[..2] == [0x2001, 0];
 
     !(is_ipv4_compatible
+        || is_site_local
+        || is_tunnel
         || is_local_nat64
         || is_unique_local
         || is_link_local
@@ -135,6 +183,7 @@ mod tests {
             "172.16.0.1",
             "192.168.1.1",
             "198.18.0.1",
+            "192.88.99.1",
             "224.0.0.1",
             "255.255.255.255",
             "::",
@@ -146,6 +195,9 @@ mod tests {
             "fc00::1",
             "fd00:ec2::254",
             "fe80::1",
+            "fec0::1",
+            "2002:7f00:1::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
             "ff02::1",
         ] {
             assert!(!is_public(address.parse().unwrap()), "{address} should be refused");
@@ -180,5 +232,44 @@ mod tests {
 
         assert!(allows(&Url::parse("https://feed.laravel-news.com/").unwrap()));
         assert!(allows(&Url::parse("http://1.1.1.1/feed.xml").unwrap()));
+    }
+
+    #[test]
+    fn a_refusal_is_recognized_under_other_errors() {
+        let wrapped = std::io::Error::other(InternalAddress);
+        let unrelated = std::io::Error::other("connection reset");
+
+        assert!(is_refusal(&InternalAddress));
+        assert!(is_refusal(&wrapped));
+        assert!(!is_refusal(&unrelated));
+    }
+
+    #[tokio::test]
+    async fn a_name_that_resolves_to_this_machine_is_refused() {
+        let resolved = PublicResolver.resolve("localhost".parse().unwrap()).await;
+
+        assert!(resolved.is_err_and(|error| is_refusal(error.as_ref())));
+    }
+
+    #[test]
+    fn a_site_is_a_scheme_a_host_and_a_port() {
+        let asked = Url::parse("https://example.com/feed.xml").unwrap();
+        let same = |next: &str| is_same_site(&asked, &Url::parse(next).unwrap());
+
+        assert!(same("https://example.com/moved.xml"));
+        assert!(same("https://example.com:443/moved.xml"));
+        assert!(!same("http://example.com/feed.xml"));
+        assert!(!same("https://cdn.example.com/feed.xml"));
+        assert!(!same("https://example.com:8443/feed.xml"));
+        assert!(!same("https://example.org/feed.xml"));
+    }
+
+    #[test]
+    fn a_redirect_elsewhere_is_recognized_under_other_errors() {
+        let wrapped = std::io::Error::other(RedirectedElsewhere);
+
+        assert!(is_redirect_elsewhere(&wrapped));
+        assert!(!is_redirect_elsewhere(&InternalAddress));
+        assert!(!is_refusal(&wrapped));
     }
 }

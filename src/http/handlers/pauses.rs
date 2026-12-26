@@ -16,7 +16,7 @@ pub async fn store(mut feed: Feed) -> laravel::Result<Redirect> {
 
 pub async fn destroy(mut feed: Feed) -> laravel::Result<Redirect> {
     match feeds::resume(&mut feed).await? {
-        Refresh::Completed { .. } => notify("success", format!("Resumed {}.", feed.title))?,
+        Refresh::Completed { .. } | Refresh::Unchanged => notify("success", format!("Resumed {}.", feed.title))?,
         Refresh::Failed(message) => notify("failure", format!("Resumed {}, but: {message}", feed.title))?,
     }
 
