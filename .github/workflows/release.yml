@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+      # To sign the statement that says which workflow run built the binary
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +29,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
 
       - name: Install the Rust toolchain the project develops on
         run: |
@@ -49,6 +51,22 @@ jobs:
         run: |
           tar -czf watcher-macos-arm64.tar.gz -C target/release watcher
           shasum -a 256 watcher-macos-arm64.tar.gz > watcher-macos-arm64.tar.gz.sha256
+
+      # GitHub offers attestations to public repositories only, so a private one releases without
+      - name: Attest where the binary was built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: watcher-macos-arm64.tar.gz
+
+      # Nothing is published unless the attestation just made checks out
+      - name: Verify the attestation
+        if: ${{ !github.event.repository.private }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW: ${{ github.repository }}/.github/workflows/release.yml
+        run: gh attestation verify watcher-macos-arm64.tar.gz --repo "$REPOSITORY" --signer-workflow "$WORKFLOW"
 
       - name: Publish the release
         env:
