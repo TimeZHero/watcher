@@ -271,3 +271,202 @@ async fn a_paused_feed_is_left_alone_until_it_is_resumed(app: Application) -> la
 
     Ok(())
 }
+
+#[laravel::test]
+async fn every_feed_can_be_refreshed_from_the_page(app: Application) -> laravel::Result<()> {
+    releases_feed(None).await?;
+    let http = client::fake().with("github.com/*", RELEASES).prevent_stray_requests();
+
+    app.post("/refreshes")
+        .from("/feeds")
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("Feeds/Index")
+        .flash("notice.kind", "success")
+        .flash("notice.message", "Refreshed every feed that is not paused.");
+
+    app.assert_database_count("entries", 2).await;
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_refresh_that_fails_says_why(app: Application) -> laravel::Result<()> {
+    let feed = releases_feed(None).await?;
+    let _http = client::fake().with("github.com/*", 503).prevent_stray_requests();
+
+    app.post("/refreshes")
+        .from("/feeds")
+        .form([("feed", feed.id.to_string())])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("notice.kind", "failure")
+        .flash(
+            "notice.message",
+            format!("{}: The address answered with status 503.", feed.title),
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resuming_a_feed_that_cannot_be_fetched_says_why(app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    feeds::pause(&mut feed).await?;
+    let _http = client::fake().with("github.com/*", 503).prevent_stray_requests();
+
+    app.delete(format!("/feeds/{}/pause", feed.id))
+        .from("/feeds")
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("notice.kind", "failure")
+        .flash(
+            "notice.message",
+            format!("Resumed {}, but: The address answered with status 503.", feed.title),
+        );
+
+    app.assert_database_has("feeds", json!({ "id": feed.id, "paused_at": null }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_that_answers_too_much_is_refused(_app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    let oversized = "x".repeat(5 * 1024 * 1024 + 1);
+    let _http = client::fake().with("github.com/*", oversized).prevent_stray_requests();
+
+    assert_eq!(
+        feeds::refresh(&mut feed).await?,
+        Refresh::Failed("The response is larger than 5 MB.".to_owned())
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn installing_needs_a_released_binary(app: Application) {
+    for command in ["install", "uninstall"] {
+        app.command(command)
+            .await
+            .assert_failed()
+            .assert_error_output_contains("This only works with a released binary on macOS.");
+    }
+}
+
+const FIRST_VERSION: &str = "\"v1\"";
+const SERVED_ON: &str = "Sat, 19 Dec 2026 09:00:00 GMT";
+
+fn versioned(body: &'static str) -> client::FakeResponse {
+    client::response()
+        .header("etag", FIRST_VERSION)
+        .header("last-modified", SERVED_ON)
+        .body(body)
+}
+
+#[laravel::test]
+async fn a_feed_that_did_not_change_is_not_read_again(app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    let http = client::fake()
+        .with("github.com/*", client::sequence().push(versioned(RELEASES)).push(304))
+        .prevent_stray_requests();
+
+    assert_eq!(
+        feeds::refresh(&mut feed).await?,
+        Refresh::Completed { kept: 2, discarded: 0 }
+    );
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": feed.id, "etag": FIRST_VERSION, "last_modified": SERVED_ON }),
+    )
+    .await;
+
+    assert_eq!(feeds::refresh(&mut feed).await?, Refresh::Unchanged);
+
+    http.assert_sent(|request| {
+        request.has_header("if-none-match", FIRST_VERSION) && request.has_header("if-modified-since", SERVED_ON)
+    });
+    app.assert_database_count("entries", 2).await;
+    app.assert_database_has("feeds", json!({ "id": feed.id, "last_error": null }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unchanged_feed_says_so_on_the_page(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() {
+        url: "https://github.com/laravel/rust/releases.atom",
+        etag: Some(FIRST_VERSION.to_owned()),
+    })
+    .await?;
+    let _http = client::fake().with("github.com/*", 304).prevent_stray_requests();
+
+    app.post("/refreshes")
+        .from("/feeds")
+        .form([("feed", feed.id.to_string())])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("notice.kind", "success")
+        .flash("notice.message", format!("Refreshed {}: nothing new.", feed.title));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_changed_script_reads_the_feed_again_even_when_it_did_not_change(app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    let http = client::fake()
+        .with("github.com/*", versioned(RELEASES))
+        .prevent_stray_requests();
+    feeds::refresh(&mut feed).await?;
+
+    let changes = feeds::FeedChanges {
+        script: Some("false".to_owned()),
+        ..feeds::FeedChanges::default()
+    };
+    let edited = feeds::edit(&mut feed, changes).await?;
+
+    assert_eq!(edited.unwrap(), Some(Refresh::Completed { kept: 0, discarded: 2 }));
+    http.assert_not_sent(|request| request.header("if-none-match").is_some());
+    http.assert_sent_count(2);
+    app.assert_database_count("entries", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_whose_script_failed_is_read_again_next_time(app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(Some("entry.missing.field")).await?;
+    let http = client::fake()
+        .with("github.com/*", versioned(RELEASES))
+        .prevent_stray_requests();
+
+    assert!(matches!(feeds::refresh(&mut feed).await?, Refresh::Failed(_)));
+    assert!(matches!(feeds::refresh(&mut feed).await?, Refresh::Failed(_)));
+
+    app.assert_database_has("feeds", json!({ "id": feed.id, "etag": null }))
+        .await;
+    http.assert_not_sent(|request| request.header("if-none-match").is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn not_modified_is_an_error_when_nothing_was_stored(_app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    let _http = client::fake().with("github.com/*", 304).prevent_stray_requests();
+
+    assert_eq!(
+        feeds::refresh(&mut feed).await?,
+        Refresh::Failed("The address answered with status 304.".to_owned())
+    );
+
+    Ok(())
+}

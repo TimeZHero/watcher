@@ -7,9 +7,10 @@
         "dev:assets": "vp build --watch",
         "build": "vp build",
         "types:check": "tsc --noEmit",
+        "test": "vp test run",
         "check": "vp check",
         "check:fix": "vp check --fix",
-        "lint": "cargo fmt --check && cargo clippy --all-targets -- -D warnings && vp check && tsc --noEmit"
+        "lint": "cargo fmt --check && cargo clippy --all-targets -- -D warnings && vp check && tsc --noEmit && vp test run"
     },
     "dependencies": {
         "@inertiajs/react": "^3.11.0",

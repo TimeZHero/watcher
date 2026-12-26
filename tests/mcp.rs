@@ -1,5 +1,7 @@
+use app::actions::feeds::MAX_WATCHLIST_FEEDS;
 use app::mcp;
 use app::models::{Entry, Feed};
+use app::support::feed_script::MAX_SCRIPT_CHARACTERS;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -218,4 +220,212 @@ async fn a_repository_is_added_and_moved_between_releases_and_tags(app: Applicat
         json!({ "url": "https://api.github.com/repos/laravel/rust/releases" }),
     )
     .await;
+}
+
+#[laravel::test]
+async fn a_line_is_answered_like_a_message(_app: Application) {
+    let pong = mcp::handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#)
+        .await
+        .unwrap();
+
+    assert_eq!(pong["id"], 3);
+    assert_eq!(pong["result"], json!({}));
+}
+
+#[laravel::test]
+async fn an_unknown_tool_and_wrong_arguments_are_refused(app: Application) {
+    let unknown = mcp::handle(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "drop_everything" },
+    }))
+    .await
+    .unwrap();
+    assert_eq!(unknown["error"]["code"], -32602);
+    assert_eq!(unknown["error"]["message"], "Unknown tool: drop_everything");
+
+    let (message, is_error) = call("remove_feed", json!({ "feed_id": "one" })).await;
+    assert!(is_error);
+    assert!(message.as_str().unwrap().starts_with("Invalid arguments"));
+    app.assert_database_count("feeds", 0).await;
+}
+
+#[laravel::test]
+async fn feeds_are_refreshed_one_by_one_or_all_at_once(_app: Application) -> laravel::Result<()> {
+    let news = create!(Feed::factory() { url: "https://feed.laravel-news.com/" }).await?;
+    let broken = create!(Feed::factory() { url: "https://broken.example.com/feed.xml" }).await?;
+    let http = client::fake()
+        .with("feed.laravel-news.com", NEWS)
+        .with("broken.example.com/*", 503)
+        .prevent_stray_requests();
+
+    let (refreshed, is_error) = call("refresh_feeds", json!({ "feed_id": news.id })).await;
+    assert!(!is_error);
+    assert_eq!(refreshed["refresh"], json!({ "kept": 2, "discarded": 0 }));
+
+    let (failed, _) = call("refresh_feeds", json!({ "feed_id": broken.id })).await;
+    assert_eq!(failed["refresh"]["error"], "The address answered with status 503.");
+    assert_eq!(failed["last_error"], "The address answered with status 503.");
+
+    let (all, is_error) = call("refresh_feeds", json!({})).await;
+    assert!(!is_error);
+    assert_eq!(all["feeds"].as_array().unwrap().len(), 2);
+    http.assert_sent_count(4);
+
+    let (message, is_error) = call("refresh_feeds", json!({ "feed_id": 999 })).await;
+    assert!(is_error);
+    assert_eq!(message, "There is no feed with id 999.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_watchlist_is_exported_and_imported(app: Application) -> laravel::Result<()> {
+    create!(Feed::factory() {
+        url: "https://example.com/feed.xml",
+        title: "Example",
+        script: Some("true".to_owned()),
+    })
+    .await?;
+    let _http = client::fake().with("*", NEWS).prevent_stray_requests();
+
+    let (exported, is_error) = call("export_feeds", json!({})).await;
+    assert!(!is_error);
+    assert_eq!(
+        exported["feeds"][0],
+        json!({ "url": "https://example.com/feed.xml", "title": "Example", "script": "true", "paused": false })
+    );
+
+    let (imported, is_error) = call(
+        "import_feeds",
+        json!({ "feeds": [{ "url": "https://feed.laravel-news.com/" }] }),
+    )
+    .await;
+    assert!(!is_error);
+    assert_eq!(imported["added"], 1);
+    app.assert_database_count("feeds", 2).await;
+
+    let too_many: Vec<Value> = (0..=MAX_WATCHLIST_FEEDS)
+        .map(|number| json!({ "url": format!("https://example.com/{number}.xml") }))
+        .collect();
+    let (message, is_error) = call("import_feeds", json!({ "feeds": too_many })).await;
+    assert!(is_error);
+    assert_eq!(
+        message,
+        format!("At most {MAX_WATCHLIST_FEEDS} feeds can be imported at once.")
+    );
+    app.assert_database_count("feeds", 2).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_preview_needs_a_feed_or_an_address_and_a_script_of_bounded_length(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: "https://feed.laravel-news.com/" }).await?;
+    let http = client::fake().with("*", NEWS).prevent_stray_requests();
+
+    let (preview, is_error) = call(
+        "preview_script",
+        json!({ "feed_id": feed.id, "script": r#"entry.title != "Sponsored: a product""# }),
+    )
+    .await;
+    assert!(!is_error);
+    assert_eq!(preview["kept"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["discarded"].as_array().unwrap().len(), 1);
+    app.assert_database_count("entries", 0).await;
+    http.assert_sent_count(1);
+
+    let too_long = "x".repeat(MAX_SCRIPT_CHARACTERS + 1);
+    for (arguments, expected) in [
+        (
+            json!({ "feed_id": 999, "script": "true" }),
+            "There is no feed with id 999.",
+        ),
+        (json!({ "script": "true" }), "Give either feed_id or url."),
+        (
+            json!({ "url": "not an address", "script": "true" }),
+            "Enter a feed URL starting with http:// or https://, or a GitHub repository as owner/repo.",
+        ),
+        (
+            json!({ "feed_id": feed.id, "script": too_long }),
+            "The script is longer than 20000 characters.",
+        ),
+    ] {
+        let (message, is_error) = call("preview_script", arguments).await;
+        assert!(is_error);
+        assert_eq!(message, expected);
+    }
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_is_paused_and_resumed(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: "https://feed.laravel-news.com/" }).await?;
+    let http = client::fake().with("*", NEWS).prevent_stray_requests();
+
+    let (paused, is_error) = call("update_feed", json!({ "feed_id": feed.id, "paused": true })).await;
+    assert!(!is_error);
+    assert_eq!(paused["paused"], true);
+    http.assert_nothing_sent();
+
+    let (resumed, is_error) = call("update_feed", json!({ "feed_id": feed.id, "paused": false })).await;
+    assert!(!is_error);
+    assert_eq!(resumed["paused"], false);
+    assert_eq!(resumed["refresh"], json!({ "kept": 2, "discarded": 0 }));
+    app.assert_database_count("entries", 2).await;
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn changes_that_cannot_be_made_are_explained(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: "https://feed.laravel-news.com/" }).await?;
+    let _http = client::fake().prevent_stray_requests();
+    let too_long = "x".repeat(MAX_SCRIPT_CHARACTERS + 1);
+
+    let (message, is_error) = call("update_feed", json!({ "feed_id": 999, "title": "Gone" })).await;
+    assert!(is_error);
+    assert_eq!(message, "There is no feed with id 999.");
+
+    let (message, is_error) = call("update_feed", json!({ "feed_id": feed.id, "script": too_long })).await;
+    assert!(is_error);
+    assert_eq!(message, "The script is longer than 20000 characters.");
+
+    let (message, is_error) = call("update_feed", json!({ "feed_id": feed.id, "collects": "tags" })).await;
+    assert!(is_error);
+    assert_eq!(
+        message,
+        "Only a GitHub repository can switch between releases and tags."
+    );
+
+    let (message, is_error) = call("add_feed", json!({ "url": "laravel/rust", "script": too_long })).await;
+    assert!(is_error);
+    assert_eq!(message, "The script is longer than 20000 characters.");
+    app.assert_database_count("feeds", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resuming_while_changing_the_script_fetches_the_feed_once(_app: Application) -> laravel::Result<()> {
+    let mut feed = create!(Feed::factory() { url: "https://feed.laravel-news.com/" }).await?;
+    app::actions::feeds::pause(&mut feed).await?;
+    let http = client::fake().with("*", NEWS).prevent_stray_requests();
+
+    let (updated, is_error) = call(
+        "update_feed",
+        json!({ "feed_id": feed.id, "paused": false, "script": r#"!entry.categories.contains("Sponsor")"# }),
+    )
+    .await;
+
+    assert!(!is_error);
+    assert_eq!(updated["paused"], false);
+    assert_eq!(updated["refresh"], json!({ "kept": 1, "discarded": 1 }));
+    http.assert_sent_count(1);
+
+    Ok(())
 }

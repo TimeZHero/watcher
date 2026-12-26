@@ -420,3 +420,123 @@ async fn a_repository_that_cannot_be_moved_keeps_its_address(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_repository_without_releases_whose_tags_are_watched_is_not_added_twice(
+    app: Application,
+) -> laravel::Result<()> {
+    create!(Feed::factory() { url: TAGS_FEED }).await?;
+    let _http = client::fake()
+        .with("api.github.com/repos/laravel/rust/releases", "[]")
+        .prevent_stray_requests();
+
+    app.post("/feeds")
+        .form([("url", "laravel/rust")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("notice.kind", "info")
+        .flash("notice.message", "You're already watching that feed.");
+
+    app.assert_database_count("feeds", 1).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_repository_without_releases_or_reachable_tags_is_refused(app: Application) {
+    let _http = client::fake()
+        .with("api.github.com/repos/laravel/rust/releases", "[]")
+        .with("github.com/laravel/rust/releases.atom", 404)
+        .prevent_stray_requests();
+
+    app.post("/feeds")
+        .form([("url", "laravel/rust")])
+        .await
+        .assert_invalid(&["url"]);
+
+    app.assert_database_count("feeds", 0).await;
+}
+
+#[laravel::test]
+async fn a_repository_is_not_moved_onto_a_feed_that_is_already_watched(app: Application) -> laravel::Result<()> {
+    let releases = create!(Feed::factory() { url: RELEASES_API }).await?;
+    create!(Feed::factory() { url: TAGS_FEED }).await?;
+    let http = client::fake().prevent_stray_requests();
+
+    app.put(format!("/feeds/{}", releases.id))
+        .from(&format!("/feeds/{}/edit", releases.id))
+        .form([("title", "Kept"), ("collects", "tags")])
+        .await
+        .assert_redirect_back_with_errors(&["collects"]);
+    app.put(format!("/feeds/{}", releases.id))
+        .form([("title", "Renamed"), ("collects", "releases")])
+        .await
+        .assert_redirect_to("/feeds");
+
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": releases.id, "url": RELEASES_API, "title": "Renamed" }),
+    )
+    .await;
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_demo_data_can_be_seeded_twice(app: Application) {
+    app.seed(app::seeders::database).await;
+    app.seed(app::seeders::database).await;
+
+    app.assert_database_count("feeds", 7).await;
+    app.assert_database_count("entries", 3).await;
+    app.assert_database_has(
+        "feeds",
+        json!({ "title": "Unreachable feed", "last_error": "The address could not be reached." }),
+    )
+    .await;
+    app.get("/").await.assert_ok();
+    app.get("/feeds").await.assert_ok();
+}
+
+#[laravel::test]
+async fn saving_a_script_and_a_move_together_fetches_the_feed_once(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: RELEASES_API, title: "Laravel Rust" }).await?;
+    let http = client::fake()
+        .with("github.com/laravel/rust/releases.atom", RELEASES)
+        .prevent_stray_requests();
+
+    app.put(format!("/feeds/{}", feed.id))
+        .form([("title", "Laravel Rust"), ("collects", "tags"), ("script", "false")])
+        .await
+        .assert_redirect_to("/feeds");
+
+    http.assert_sent_count(1);
+    app.assert_database_has("feeds", json!({ "id": feed.id, "url": TAGS_FEED, "script": "false" }))
+        .await;
+    app.assert_database_count("entries", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_script_that_does_not_compile_moves_nothing(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() { url: RELEASES_API, title: "Laravel Rust" }).await?;
+    let http = client::fake().prevent_stray_requests();
+
+    app.put(format!("/feeds/{}", feed.id))
+        .from(&format!("/feeds/{}/edit", feed.id))
+        .form([("title", "Renamed"), ("collects", "tags"), ("script", "let = ;")])
+        .await
+        .assert_redirect_back_with_errors(&["script"]);
+
+    http.assert_nothing_sent();
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": feed.id, "url": RELEASES_API, "title": "Laravel Rust" }),
+    )
+    .await;
+
+    Ok(())
+}

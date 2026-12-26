@@ -145,3 +145,79 @@ async fn a_paused_feed_is_imported_paused_and_without_a_request(app: Application
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_file_listing_too_many_feeds_is_refused(app: Application) {
+    let feeds: Vec<WatchlistFeed> = (0..=feeds::MAX_WATCHLIST_FEEDS)
+        .map(|number| listed(&format!("https://example.com/{number}.xml"), "Example", None))
+        .collect();
+    let file = serde_json::to_vec(&Watchlist { feeds }).unwrap();
+
+    app.post("/watchlist")
+        .attach("watchlist", Attachment::from_data(file, "watcher-feeds.json"))
+        .await
+        .assert_invalid(&["watchlist"]);
+
+    app.assert_database_count("feeds", 0).await;
+}
+
+#[laravel::test]
+async fn importing_moves_watched_feeds_to_the_files_pause_state(app: Application) -> laravel::Result<()> {
+    let running = create!(Feed::factory() { url: "https://running.example.com/feed.xml" }).await?;
+    let mut stopped = create!(Feed::factory() { url: "https://stopped.example.com/feed.xml" }).await?;
+    feeds::pause(&mut stopped).await?;
+    let http = client::fake()
+        .with("*", include_str!("fixtures/news.rss"))
+        .prevent_stray_requests();
+
+    let import = feeds::import(Watchlist {
+        feeds: vec![
+            WatchlistFeed {
+                paused: Some(true),
+                ..listed(&running.url, "Running", None)
+            },
+            WatchlistFeed {
+                paused: Some(false),
+                ..listed(&stopped.url, "Stopped", None)
+            },
+        ],
+    })
+    .await?;
+
+    assert_eq!(import.updated, 2);
+    assert!(Feed::find_or_fail(running.id).await?.paused_at.is_some());
+    app.assert_database_has("feeds", json!({ "id": stopped.id, "paused_at": null }))
+        .await;
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn feeds_that_cannot_be_imported_are_skipped_with_the_reason(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().prevent_stray_requests();
+    let too_long = "x".repeat(app::support::feed_script::MAX_SCRIPT_CHARACTERS + 1);
+
+    let import = feeds::import(Watchlist {
+        feeds: vec![
+            listed("https://example.com/long.xml", "Long", Some(&too_long)),
+            listed("https://example.com/broken.xml", "Broken", Some("let = ;")),
+            WatchlistFeed {
+                url: "http://127.0.0.1/feed.xml".to_owned(),
+                title: None,
+                script: None,
+                paused: None,
+            },
+        ],
+    })
+    .await?;
+
+    assert_eq!(import.added, 0);
+    assert_eq!(import.skipped.len(), 3);
+    assert_eq!(import.skipped[0], "Long: The script is too long.");
+    assert!(import.skipped[1].starts_with("Broken: The script does not compile"));
+    assert_eq!(import.skipped[2], "Feed 3: not an address a feed can be requested from");
+    app.assert_database_count("feeds", 0).await;
+
+    Ok(())
+}
