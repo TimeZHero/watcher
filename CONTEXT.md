@@ -14,6 +14,15 @@ To add a feed so that its entries are collected.
 **Refresh**:
 Fetching a feed, running its script and storing the result.
 
+**Unchanged**:
+A refresh the server answered with "nothing new since last time", so the feed was not read again.
+
+**Validators**:
+What a server says identifies the version of a feed it served (`ETag`, `Last-Modified`), sent back on the next refresh to ask whether anything changed.
+
+**Credentials**:
+What a feed that is not public needs with every request: a username and password (Basic), a token (Bearer), or a header the publisher names.
+
 **Script**:
 Rhai code attached to one feed, run once per entry on every refresh.
 

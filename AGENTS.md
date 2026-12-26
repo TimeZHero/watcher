@@ -12,7 +12,7 @@ This is a Laravel for Rust application with Inertia and React pages, built by Vi
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/actions/` — Domain operations shared by handlers, commands and the schedule.
-- `src/support/` — Feed parsing, the script sandbox, HTML sanitizing and the public-address guard.
+- `src/support/` — Feed parsing, feed credentials, the script sandbox, HTML sanitizing and the public-address guard.
 - `src/mcp.rs` — The MCP server behind `mcp:serve`.
 - `database/migrations/` — Database migrations.
 - `resources/js/` — React pages (`pages/`) and components by atomic level (`components/atoms|molecules|organisms`); `resources/css/app.css` — the stylesheet; `resources/views/app.html` — the Inertia root view.
@@ -26,6 +26,7 @@ This is a Laravel for Rust application with Inertia and React pages, built by Vi
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
 - Lint Rust: `cargo clippy --all-targets`
 - Lint and type-check the pages: `npx vp check` and `npx tsc --noEmit` (`npm run lint` runs everything)
+- Test the page helpers: `npx vp test run` (`npm test`)
 - Format Rust: `cargo fmt`
 
 ## Conventions
@@ -58,15 +59,15 @@ Domain terms are in `CONTEXT.md`.
 - One container, SQLite at `storage/app/database.sqlite` for data, sessions and cache. No queue worker and no scheduler process run: `QUEUE_CONNECTION=sync`, so never dispatch work that must not block the request, and recurring work is a tick inside the server (`with_ticks` in `src/app.rs`).
 - Run everything in the `app` container (`docker compose exec app cargo …`): there is no host toolchain, and `target/` plus the crate registry are Linux-only named volumes.
 - `cargo test -j 2`, not plain `cargo test`: each test file links its own binary and parallel links get OOM-killed in the container.
-- The crate registry is the external volume `cargo-registry`, shared by every project on the machine. Keep it `external`: `docker compose down -v` would delete a project-owned volume.
-- No published ports in development, by design: the shared `caddy` proxy routes `https://watcher.localhost`. Never add `ports` as a fallback. `trust_proxies(["*"])` is deliberate for the same reason.
+- The crate registry is the project's own volume (`sail-cargo-registry`), a temporary stand-in for the machine-wide external `cargo-registry` volume while the owner's connection is slow. `docker compose down -v` deletes it and the next build downloads every crate again, so avoid `-v`.
+- No published ports in development, by design: the shared `caddy` proxy routes `https://watcher.localhost`. Never add `ports` as a fallback. `trust_proxies(["*"])` is deliberate for the same reason, and only for debug builds: a release binary has no proxy, and trusting `X-Forwarded-Host` there would let a web page defeat the host check that stops DNS rebinding.
 - Node is a build tool only: it restarts the server on changes and builds the pages. Nothing in a release runs Node. Styles are plain CSS (no Tailwind), and fonts are the system stack.
 - Development uses `vp build --watch`, not the Vite dev server: no hot reload, by choice, so pages load exactly as in a release, the Content-Security-Policy needs no development exceptions and the proxy needs no second host. Reload the browser after a change.
 - The `content_security_policy` middleware allows only the app's own bundled script and stylesheet, because entry content is third-party HTML. So: no inline `<script>`, no React `style` prop, and nothing that injects a `<style>` element (Inertia's progress bar is off for that reason).
 - Entry content is sanitized once, when stored (`support::html::sanitize`), and rendered with `dangerouslySetInnerHTML`. Any new write path to `entries.content` must sanitize too. The script runs before sanitizing, never after.
 - A GitHub repository (`owner/repo`) collects releases by default: `https://api.github.com/repos/{owner}/{repo}/releases`, unauthenticated, published releases only, no token by decision (60 requests an hour per IP, one per repository per refresh). Collecting tags instead means GitHub's `releases.atom`, which lists every tag. What a feed collects is read from its address (`github_releases::watched`); there is no column for it.
 - A repository with no published release is watched through its tags even when releases were asked for (`actions::feeds::watch`), and the caller is told (`tags_instead`). Keep the fallback: without it the feed would stay empty forever.
-- Moving a feed between releases and tags (`actions::feeds::collect`) re-identifies stored entries by their page URL, which both addresses share, and deletes the ones the new address does not serve. Do not replace it with a plain address change: read state would be lost and tag-only entries would crowd releases out of the 10 kept.
+- Moving a feed between releases and tags (`actions::feeds::edit` with `collects`, carried out by `carry_out`) re-identifies stored entries by their page URL, which both addresses share, and deletes the ones the new address does not serve. Do not replace it with a plain address change: read state would be lost and tag-only entries would crowd releases out of the 10 kept.
 - A release's `guid` is its page URL, the same value the tags feed stores as the entry link. The 2026-12-23 migration relies on it to keep read state; do not change it.
 - A feed's script is Rhai in a sandbox (`support::feed_script::engine`): module loading and `eval` are off and work per entry is bounded. Keep those limits when changing the engine. `rhai` is built without `sync`, so the engine must not be held across an `.await`.
 - Feed addresses may contain private tokens: log `feed_document::host(url)` or the feed id, never the URL.
@@ -81,6 +82,7 @@ Domain terms are in `CONTEXT.md`.
 - Feeds refresh on their own only when 6 hours passed since their last refresh, by the owner's choice; the Refresh buttons are the way to get news sooner. The tick checks every 10 minutes and compares with the clock (`actions::feeds::refresh_due`), so a laptop that slept catches up. Do not shorten the 6 hours unasked.
 - A release build (`cfg!(not(debug_assertions))`) is self-contained and a debug build never is: `build.rs` embeds `public/build`, the favicon and `resources/views` only in the release profile, and `standalone::prepare` unpacks them into the data folder, moves the process there and sets the environment defaults before the application boots. A release build fails without `npm run build` first.
 - `standalone::prepare` must stay the first thing in `main`: it changes environment variables, which is only sound while the process has one thread.
+- A release binary downloaded with a browser is quarantined by macOS (it is unsigned): `xattr -d com.apple.quarantine watcher`. `gh release download` avoids it.
 - A release binary listens on `127.0.0.1:4747` only. The loopback bind is what makes "no sign-in" acceptable; never default `SERVER_HOST` to anything else.
 - A release binary runs its own `key:generate` and `migrate` as child processes with stdout closed, because `mcp:serve` owns stdout. Keep any new start-up work off stdout too.
 - A message for the next page is `handlers::notify` (Inertia flash `notice`), not `Redirect::with`: session flash never reaches a React page.
@@ -102,3 +104,22 @@ Domain terms are in `CONTEXT.md`.
 - Open pages stay current through `useLiveData` (in `Layout`): once a minute, only while the tab is visible, it fetches `GET /pulse` (feed count plus the newest `feeds.updated_at`) and reloads the page's props only when that stamp changed. No websockets and no timed full reloads, by the owner's choice to keep resource use minimal. Anything that should show up live must touch a feed row.
 - Anything shown relative to the present (day headings, "5 minutes ago") reads the time from `useNow`, one shared clock that ticks every minute while the tab is visible; never call `Date.now()` while rendering. Day headings count calendar days in the reader's timezone.
 - The favicon is `public/favicon.svg`; `public/favicon.ico` is a 64px PNG copy of it for browsers that ask for that name. Change both together, and both are listed in `build.rs` `BUNDLED`.
+- A feed fetch has two time limits: the client's 15 s restarts with every chunk of a streamed body, so `feed_document::fetch` also caps the whole fetch (`MAX_FETCH_TIME`). Keep both.
+- The `entries` prop of the entries page is `inertia::lazy`: marking an entry read reloads only `feeds` and `total_unread` and must not run the list query.
+- Page tests (`resources/js/*.test.ts`) cover pure helpers in the Node environment; there is no DOM test library, by choice, to avoid new dependencies. Browser globals a helper needs are stubbed in the test.
+- Code that only runs in a release build (`standalone::prepare`, `install`) cannot be reached by tests: keep its logic in small functions that take their inputs (`data_folder`, `unpack`, `has_key`, `agent_definition`) and test those.
+- Rust coverage has no installed tool: build the tests with `RUSTFLAGS="-C instrument-coverage"` into a separate `--target-dir` and report with `llvm-profdata`/`llvm-cov` from `rustup component add llvm-tools`.
+- A refresh sends the feed's stored `etag`/`last_modified` and a 304 answer skips parsing and storing (`Refresh::Unchanged`). They are saved only together with the entries they stand for (`apply`), and cleared when the script changes, because the stored entries then no longer match. Any new way to change which entries a feed keeps must clear them too.
+- Unauthenticated GitHub API requests answered 304 still count against the 60 an hour (measured); conditional requests save the download and the writes, not the quota.
+- `actions::feeds::edit` is the one place a feed's title, script and releases/tags choice are saved, and it fetches at most once whatever changed: it checks the script and fetches the new address before writing anything. Do not split it back into separate calls from a handler or tool.
+- `standalone::FORCED` (`APP_ENV`, `APP_DEBUG`, `SERVER_HOST`) overrides the environment in a release, because no sign-in is only safe in production mode on loopback. Only the port and the data folder are the user's to change.
+- Feed credentials (`support::feed_credentials`: Basic, Bearer or one custom header) live encrypted in `feeds.credentials` and never leave the server: pages get `has_credentials`/`auth_kind`, MCP gets `authenticated`, the watchlist export carries nothing. Never add them to a prop, a tool answer, the export or a log line.
+- `feeds.credentials` is a plain text column sealed by hand, not an `Encrypted<T>` model field, on purpose: with the model type one unreadable value (a changed `APP_KEY`) fails every feed query, while now only that feed's refresh fails and says so.
+- Credentials are sent only to `https://` addresses, and a request that carries them follows redirects only within the same scheme, host and port (`public_address::guard_within_site`): reqwest drops `Authorization` on a cross-site redirect but not a custom header.
+- A form never gets stored credentials back, so an edit with the stored kind and every credential input empty means "keep" (`Parts::change`). An MCP call has no form: `auth` left out keeps, `auth` given replaces in full, `kind: none` removes.
+- A custom credential header may not be one the request sets itself or that changes where it goes (`RESERVED_HEADERS`); extend that list when the fetch starts sending a new header.
+- Changing credentials clears the stored validators like a script change does, because another identity may be served other entries.
+- `actions::feeds::watch` fetches a new feed once, with its script and credentials already applied; do not go back to "watch, then edit".
+- The release workflow attests the archive and verifies that attestation before `gh release create`, so a release never exists without a valid one. Both steps are skipped while the repository is private (GitHub attests public repositories only on this plan); do not remove the condition or the verify step.
+- Seed data and fixtures use neutral example feeds. The owner's own watchlist must not appear in the repository: no real watchlist in seeders, docs, tests or examples.
+- 401, and 403 when credentials were sent, are reported as a sign-in problem (`FeedError::SignInNeeded`, `CredentialsRefused`) and stored in `last_error` like any other failed refresh.
