@@ -221,3 +221,54 @@ async fn feeds_that_cannot_be_imported_are_skipped_with_the_reason(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_import_without_problems_says_what_it_did(app: Application) -> laravel::Result<()> {
+    let _http = client::fake()
+        .with("api.github.com/*", PUBLISHED_RELEASES)
+        .prevent_stray_requests();
+    let file = serde_json::to_vec(&Watchlist {
+        feeds: vec![listed("laravel/rust", "Rust releases", None)],
+    })?;
+
+    app.post("/watchlist")
+        .attach("watchlist", Attachment::from_data(file, "watcher-feeds.json"))
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("Feeds/Index")
+        .flash("notice.kind", "success")
+        .flash("notice.message", "Imported: 1 added, 0 updated.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_watched_feed_whose_credentials_cannot_be_read_takes_the_files_script_and_shows_the_error(
+    app: Application,
+) -> laravel::Result<()> {
+    const UNREADABLE: &str = "The stored credentials can no longer be read. Enter them again.";
+    let watched = create!(Feed::factory() {
+        url: "https://private.example.com/feed.xml",
+        title: "Private",
+        credentials: Some("sealed with a key that is gone".to_owned()),
+    })
+    .await?;
+    let http = client::fake().prevent_stray_requests();
+
+    let import = feeds::import(Watchlist {
+        feeds: vec![listed(&watched.url, "Private", Some(DISCARD_CANDIDATES))],
+    })
+    .await?;
+
+    assert_eq!(import.updated, 1);
+    assert!(import.skipped.is_empty());
+    http.assert_nothing_sent();
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": watched.id, "script": DISCARD_CANDIDATES, "last_error": UNREADABLE }),
+    )
+    .await;
+
+    Ok(())
+}

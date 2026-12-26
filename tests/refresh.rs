@@ -470,3 +470,15 @@ async fn not_modified_is_an_error_when_nothing_was_stored(_app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_new_feed_that_answers_not_modified_is_not_watched(app: Application) {
+    let _http = client::fake().with("*", 304).prevent_stray_requests();
+
+    app.post("/feeds")
+        .form([("url", "https://example.com/feed.xml")])
+        .await
+        .assert_invalid(&["url"]);
+
+    app.assert_database_count("feeds", 0).await;
+}

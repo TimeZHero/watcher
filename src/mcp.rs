@@ -4,7 +4,7 @@ use laravel::db::col;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::actions::feeds::{self, FeedChanges, MAX_WATCHLIST_FEEDS, NewFeed, Refresh, Watching, Watchlist};
 use crate::models::{Entry, Feed};
@@ -33,9 +33,16 @@ A feed that is not public takes `auth` (basic, bearer or a custom header). Crede
 /// Answers one message per line until standard input closes. Standard output carries
 /// nothing but protocol messages; logs go to standard error.
 pub async fn serve() -> laravel::Result<()> {
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    let mut output = tokio::io::stdout();
     tracing::info!("mcp server started");
+    answer(BufReader::new(tokio::io::stdin()), tokio::io::stdout()).await?;
+    tracing::info!("mcp server stopped");
+
+    Ok(())
+}
+
+/// Writes one response line for every request line read, until the input ends.
+pub async fn answer(input: impl AsyncBufRead + Unpin, mut output: impl AsyncWrite + Unpin) -> laravel::Result<()> {
+    let mut lines = input.lines();
 
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
@@ -49,7 +56,6 @@ pub async fn serve() -> laravel::Result<()> {
             output.flush().await?;
         }
     }
-    tracing::info!("mcp server stopped");
 
     Ok(())
 }

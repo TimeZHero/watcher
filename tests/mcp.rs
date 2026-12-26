@@ -429,3 +429,50 @@ async fn resuming_while_changing_the_script_fetches_the_feed_once(_app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn request_lines_are_answered_one_per_line_until_the_input_ends(_app: Application) -> laravel::Result<()> {
+    let input = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+        "\n\n",
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        "\n",
+        "not json\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+    );
+    let mut output = Vec::new();
+
+    mcp::answer(input.as_bytes(), &mut output).await?;
+
+    let answers: Vec<Value> = String::from_utf8(output)
+        .expect("answers are text")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("every line is one JSON message"))
+        .collect();
+    assert_eq!(answers.len(), 3);
+    assert_eq!(answers[0]["id"], 1);
+    assert_eq!(answers[1]["error"]["code"], -32700);
+    assert_eq!(answers[2]["id"], 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn refreshing_a_feed_that_did_not_change_says_so(app: Application) -> laravel::Result<()> {
+    let feed = create!(Feed::factory() {
+        url: "https://feed.laravel-news.com/",
+        etag: Some("\"v1\"".to_owned()),
+    })
+    .await?;
+    let http = client::fake().with("*", 304).prevent_stray_requests();
+
+    let (refreshed, is_error) = call("refresh_feeds", json!({ "feed_id": feed.id })).await;
+
+    assert!(!is_error);
+    assert_eq!(refreshed["refresh"], json!({ "unchanged": true }));
+    assert_eq!(refreshed["last_error"], Value::Null);
+    http.assert_sent(|request| request.has_header("if-none-match", "\"v1\""));
+    app.assert_database_empty("entries").await;
+
+    Ok(())
+}

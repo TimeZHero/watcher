@@ -368,3 +368,99 @@ async fn refused_credentials_fail_the_refresh_and_show_on_the_feed(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn an_agent_replaces_credentials_in_full_and_the_feed_is_read_with_the_new_ones(
+    _app: Application,
+) -> laravel::Result<()> {
+    let feed = private_feed(&bearer()).await?;
+    let http = client::fake().with("*", NEWS).prevent_stray_requests();
+
+    let (updated, is_error) = call(
+        "update_feed",
+        json!({ "feed_id": feed.id, "auth": { "kind": "header", "name": "X-Api-Key", "value": "another-secret" } }),
+    )
+    .await;
+
+    assert!(!is_error);
+    assert!(updated.contains(r#""authenticated":true"#));
+    assert!(!updated.contains("another-secret"));
+    http.assert_sent_count(1);
+    http.assert_sent(|request| request.has_header("x-api-key", "another-secret"));
+    http.assert_not_sent(|request| request.has_header("authorization", &format!("Bearer {TOKEN}")));
+    let stored = Feed::query().first_or_fail().await?;
+    assert_eq!(
+        Credentials::open_stored(stored.credentials.as_deref())?.map(|credentials| credentials.kind()),
+        Some(Kind::Header)
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_agent_cannot_add_a_feed_with_incomplete_credentials(app: Application) {
+    let http = client::fake().prevent_stray_requests();
+
+    let (refused, is_error) = call("add_feed", json!({ "url": PRIVATE_FEED, "auth": { "kind": "bearer" } })).await;
+
+    assert!(is_error);
+    assert!(refused.contains("token"), "{refused}");
+    http.assert_nothing_sent();
+    app.assert_database_count("feeds", 0).await;
+}
+
+#[laravel::test]
+async fn credentials_that_can_no_longer_be_read_stop_a_preview_and_a_move_without_a_request(
+    app: Application,
+) -> laravel::Result<()> {
+    const UNREADABLE: &str = "The stored credentials can no longer be read. Enter them again.";
+    let feed = create!(Feed::factory() {
+        url: "https://api.github.com/repos/laravel/rust/releases",
+        credentials: Some("sealed with a key that is gone".to_owned()),
+    })
+    .await?;
+    let http = client::fake().prevent_stray_requests();
+
+    app.post(format!("/feeds/{}/script-preview", feed.id))
+        .form([("script", "true")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .flash("preview.error", UNREADABLE)
+        .flash("preview.kept", json!([]));
+    let (previewed, is_error) = call("preview_script", json!({ "feed_id": feed.id, "script": "true" })).await;
+    assert!(is_error);
+    assert_eq!(previewed, UNREADABLE);
+    let (moved, is_error) = call("update_feed", json!({ "feed_id": feed.id, "collects": "tags" })).await;
+    assert!(is_error);
+    assert_eq!(moved, UNREADABLE);
+
+    http.assert_nothing_sent();
+    app.assert_database_has("feeds", json!({ "id": feed.id, "url": feed.url }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_edit_form_refuses_incomplete_credentials_and_keeps_the_stored_ones(
+    app: Application,
+) -> laravel::Result<()> {
+    let feed = private_feed(&bearer()).await?;
+    let http = client::fake().prevent_stray_requests();
+
+    app.put(format!("/feeds/{}", feed.id))
+        .form([
+            ("title", "Private feed"),
+            ("auth_kind", "basic"),
+            ("auth_password", "secret"),
+        ])
+        .await
+        .assert_invalid(&["auth_username"]);
+
+    http.assert_nothing_sent();
+    let stored = Feed::query().first_or_fail().await?;
+    assert_eq!(Credentials::open_stored(stored.credentials.as_deref())?, Some(bearer()));
+
+    Ok(())
+}

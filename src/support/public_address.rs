@@ -37,12 +37,10 @@ pub fn guard(transport: ClientBuilder) -> ClientBuilder {
         .no_proxy()
         .dns_resolver(Arc::new(PublicResolver))
         .redirect(Policy::custom(|attempt| {
-            if attempt.previous().len() > MAX_REDIRECTS {
-                attempt.error("too many redirects")
-            } else if allows(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.error(InternalAddress)
+            match judge(attempt.previous(), attempt.url(), Site::Any) {
+                Verdict::Follow => attempt.follow(),
+                Verdict::TooMany => attempt.error("too many redirects"),
+                Verdict::Refused => attempt.error(InternalAddress),
             }
         }))
 }
@@ -55,19 +53,41 @@ pub struct RedirectedElsewhere;
 /// site the credentials were given for, so another site never receives them.
 pub fn guard_within_site(transport: ClientBuilder) -> ClientBuilder {
     guard(transport).redirect(Policy::custom(|attempt| {
-        let stays = attempt
-            .previous()
-            .first()
-            .is_some_and(|asked| is_same_site(asked, attempt.url()));
-
-        if attempt.previous().len() > MAX_REDIRECTS {
-            attempt.error("too many redirects")
-        } else if stays && allows(attempt.url()) {
-            attempt.follow()
-        } else {
-            attempt.error(RedirectedElsewhere)
+        match judge(attempt.previous(), attempt.url(), Site::Same) {
+            Verdict::Follow => attempt.follow(),
+            Verdict::TooMany => attempt.error("too many redirects"),
+            Verdict::Refused => attempt.error(RedirectedElsewhere),
         }
     }))
+}
+
+#[derive(Clone, Copy)]
+enum Site {
+    Any,
+    Same,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Follow,
+    TooMany,
+    Refused,
+}
+
+/// What to do with a redirect to `next`, after the requests in `previous` (the first is the address asked for).
+fn judge(previous: &[Url], next: &Url, site: Site) -> Verdict {
+    let stays = match site {
+        Site::Any => true,
+        Site::Same => previous.first().is_some_and(|asked| is_same_site(asked, next)),
+    };
+
+    if previous.len() > MAX_REDIRECTS {
+        Verdict::TooMany
+    } else if stays && allows(next) {
+        Verdict::Follow
+    } else {
+        Verdict::Refused
+    }
 }
 
 fn is_same_site(asked: &Url, next: &Url) -> bool {
@@ -171,6 +191,93 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn url(address: &str) -> Url {
+        Url::parse(address).unwrap()
+    }
+
+    #[test]
+    fn a_redirect_to_a_public_address_is_followed() {
+        let previous = [url("https://example.com/feed")];
+
+        assert_eq!(
+            judge(&previous, &url("https://other.example.org/feed"), Site::Any),
+            Verdict::Follow
+        );
+        assert_eq!(
+            judge(&previous, &url("http://example.com/feed"), Site::Any),
+            Verdict::Follow
+        );
+    }
+
+    #[test]
+    fn a_redirect_to_an_internal_address_is_refused() {
+        let previous = [url("https://example.com/feed")];
+
+        for next in [
+            "http://127.0.0.1/admin",
+            "http://169.254.169.254/latest",
+            "http://[::1]/",
+            "ftp://example.com/feed",
+        ] {
+            assert_eq!(judge(&previous, &url(next), Site::Any), Verdict::Refused, "{next}");
+            assert_eq!(judge(&previous, &url(next), Site::Same), Verdict::Refused, "{next}");
+        }
+    }
+
+    #[test]
+    fn redirects_stop_after_the_limit() {
+        let previous = vec![url("https://example.com/feed"); MAX_REDIRECTS + 1];
+        let next = url("https://example.com/next");
+
+        assert_eq!(judge(&previous[..MAX_REDIRECTS], &next, Site::Any), Verdict::Follow);
+        assert_eq!(judge(&previous, &next, Site::Any), Verdict::TooMany);
+        assert_eq!(judge(&previous, &next, Site::Same), Verdict::TooMany);
+    }
+
+    #[test]
+    fn a_request_with_credentials_is_redirected_only_within_its_site() {
+        let previous = [url("https://example.com/feed"), url("https://example.com/moved")];
+
+        assert_eq!(
+            judge(&previous, &url("https://example.com/final"), Site::Same),
+            Verdict::Follow
+        );
+        assert_eq!(
+            judge(&previous, &url("https://example.com:443/final"), Site::Same),
+            Verdict::Follow
+        );
+        for next in [
+            "https://other.example.org/feed",
+            "https://feeds.example.com/feed",
+            "http://example.com/feed",
+            "https://example.com:8443/feed",
+        ] {
+            assert_eq!(judge(&previous, &url(next), Site::Same), Verdict::Refused, "{next}");
+        }
+        assert_eq!(
+            judge(&[], &url("https://example.com/feed"), Site::Same),
+            Verdict::Refused
+        );
+    }
+
+    #[test]
+    fn the_site_is_the_one_first_asked_for_not_the_last_hop() {
+        let previous = [url("https://example.com/feed"), url("https://example.com/moved")];
+
+        assert_eq!(
+            judge(&previous[1..], &url("https://example.com/final"), Site::Same),
+            Verdict::Follow
+        );
+        assert_eq!(
+            judge(
+                &[url("https://a.example.com/"), url("https://b.example.com/")],
+                &url("https://b.example.com/x"),
+                Site::Same
+            ),
+            Verdict::Refused
+        );
+    }
 
     #[test]
     fn internal_addresses_are_not_public() {
