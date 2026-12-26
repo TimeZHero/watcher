@@ -27,7 +27,5 @@ networks:
 volumes:
     sail-target:
         driver: local
-    # One crate cache per machine: a copied project downloads nothing, and `down -v` cannot delete it
     sail-cargo-registry:
-        name: cargo-registry
-        external: true
+        driver: local
