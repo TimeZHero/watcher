@@ -51,7 +51,7 @@ Deleting every entry of a feed beyond its 10 newest.
 An address that is not on the public internet: loopback, private, link-local and other special-purpose ranges. Feeds are never requested from one.
 
 **Due**:
-A feed is due when it was never refreshed or its last refresh is at least 6 hours old. Only due feeds refresh on their own.
+A feed is due when it was never refreshed or its last refresh is at least 6 hours old. Only due feeds refresh on their own. An unreachable feed (its address could not be reached at the last refresh) is due sooner: at every check during its first hour, every 5 minutes after it.
 
 **Standalone**:
 A release binary: it carries its own pages and keeps its database, key and logs in the data folder.

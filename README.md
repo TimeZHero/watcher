@@ -30,7 +30,7 @@ gh attestation verify watcher-macos-arm64.tar.gz --repo TimeZHero/watcher
 
 - **Add a feed** on the Feeds page: a feed address, or a GitHub repository as `owner/repo` (its releases by default, or every tag).
 - **Private feeds**: "This feed needs a sign-in" takes a username and password, a bearer token or a custom header. Https only; credentials are not part of an export.
-- **Refresh**: feeds refresh on their own every 6 hours; the Refresh buttons do it now.
+- **Refresh**: feeds refresh on their own every 6 hours; the Refresh buttons do it now. A feed that could not be reached (the Mac was asleep or offline) is tried again every minute, and shows a warning only after an hour.
 - **Pause** a feed from its menu to stop refreshing it without removing it.
 - **Import and export** the list of feeds as a JSON file, from the top of the Feeds page.
 - Each feed keeps its 10 newest entries.
