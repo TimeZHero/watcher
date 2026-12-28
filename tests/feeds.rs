@@ -543,3 +543,21 @@ async fn a_script_that_does_not_compile_moves_nothing(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn feeds_are_listed_alphabetically_whatever_the_case(app: Application) -> laravel::Result<()> {
+    for title in ["zebra notes", "Beta releases", "alpha news"] {
+        create!(Feed::factory() { title }).await?;
+    }
+
+    for page in ["/feeds", "/"] {
+        app.get(page)
+            .await
+            .assert_inertia()
+            .equals("feeds.0.title", "alpha news")
+            .equals("feeds.1.title", "Beta releases")
+            .equals("feeds.2.title", "zebra notes");
+    }
+
+    Ok(())
+}

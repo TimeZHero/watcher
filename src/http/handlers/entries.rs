@@ -41,7 +41,7 @@ pub async fn index(Query(filters): Query<EntryFilters>) -> laravel::Result<Page>
 
     let feeds: Vec<FeedLink> = Feed::query()
         .with_count_where(Feed::entries, Entry::read_at.is_null())
-        .order_by(Feed::title)
+        .scope(Feed::by_title)
         .get()
         .await?
         .into_iter()

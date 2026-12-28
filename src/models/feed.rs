@@ -1,3 +1,4 @@
+use laravel::db::{self, Builder};
 use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
@@ -28,6 +29,13 @@ pub struct Feed {
 
     #[has_many]
     pub entries: HasMany<Entry>,
+}
+
+impl Feed {
+    /// Alphabetical whatever the case, so lowercase titles do not start over after the capitals.
+    pub fn by_title(query: Builder<Self>) -> Builder<Self> {
+        query.order_by(db::raw!("lower(title)")).order_by(Self::id)
+    }
 }
 
 #[factory(Feed)]

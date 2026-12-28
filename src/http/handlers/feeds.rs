@@ -52,7 +52,7 @@ struct FeedRow {
 pub async fn index() -> laravel::Result<Page> {
     let feeds: Vec<FeedRow> = Feed::query()
         .with_count(Feed::entries)
-        .order_by(Feed::title)
+        .scope(Feed::by_title)
         .get()
         .await?
         .into_iter()

@@ -635,7 +635,7 @@ pub async fn unsubscribe(feed: Feed) -> laravel::Result<()> {
 }
 
 pub async fn export() -> laravel::Result<Watchlist> {
-    let feeds = Feed::query().order_by(Feed::title).get().await?;
+    let feeds = Feed::query().scope(Feed::by_title).get().await?;
     tracing::info!(feeds = feeds.len(), "watchlist exported");
 
     Ok(Watchlist {

@@ -282,7 +282,7 @@ async fn list_feeds() -> laravel::Result<ToolOutcome> {
         .await?;
     let feeds = Feed::query()
         .with_count(Feed::entries)
-        .order_by(Feed::title)
+        .scope(Feed::by_title)
         .get()
         .await?;
 
