@@ -13,6 +13,10 @@ const API_SUFFIX: &str = "/releases";
 /// Asks for release notes as rendered HTML (`body_html`) instead of Markdown.
 pub const ACCEPTED_TYPE: &str = "application/vnd.github.html+json";
 
+/// As many as a feed keeps. GitHub answers with 30 by default, each listing all its assets,
+/// which for some repositories is over 20 MB.
+const RELEASES_PER_REQUEST: usize = 10;
+
 const PAGE_PREFIX: &str = "https://github.com/";
 const TAG_FEED_SUFFIXES: [&str; 2] = ["/releases.atom", "/tags.atom"];
 
@@ -34,6 +38,11 @@ pub struct Repository<'url> {
 impl Repository<'_> {
     pub fn api_url(&self) -> String {
         format!("{API_PREFIX}{}/{}{API_SUFFIX}", self.owner, self.name)
+    }
+
+    /// What is requested for `api_url`, which stays the feed's address.
+    pub fn request_url(&self) -> String {
+        format!("{}?per_page={RELEASES_PER_REQUEST}", self.api_url())
     }
 
     /// GitHub's own feed, which lists every tag whether or not it has a release.

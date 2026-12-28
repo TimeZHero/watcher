@@ -197,7 +197,7 @@ async fn feeds_and_entries_are_listed_and_removed(app: Application) -> laravel::
 async fn a_repository_is_added_and_moved_between_releases_and_tags(app: Application) {
     let _http = client::fake()
         .with(
-            "api.github.com/repos/laravel/rust/releases",
+            "api.github.com/repos/laravel/rust/releases?per_page=10",
             include_str!("fixtures/releases.json"),
         )
         .with(

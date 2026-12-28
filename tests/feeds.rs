@@ -10,7 +10,10 @@ const NEWS: &str = include_str!("fixtures/news.rss");
 #[laravel::test]
 async fn a_github_repository_is_watched_through_its_published_releases(app: Application) -> laravel::Result<()> {
     let http = client::fake()
-        .with("api.github.com/repos/laravel/rust/releases", PUBLISHED_RELEASES)
+        .with(
+            "api.github.com/repos/laravel/rust/releases?per_page=10",
+            PUBLISHED_RELEASES,
+        )
         .prevent_stray_requests();
 
     for input in ["laravel/rust", "https://github.com/laravel/rust/"] {
@@ -344,7 +347,7 @@ async fn a_repository_can_be_watched_through_its_tags(app: Application) {
 #[laravel::test]
 async fn a_repository_without_releases_is_watched_through_its_tags(app: Application) {
     let http = client::fake()
-        .with("api.github.com/repos/laravel/rust/releases", "[]")
+        .with("api.github.com/repos/laravel/rust/releases?per_page=10", "[]")
         .with("github.com/laravel/rust/releases.atom", RELEASES)
         .prevent_stray_requests();
 
@@ -427,7 +430,7 @@ async fn a_repository_without_releases_whose_tags_are_watched_is_not_added_twice
 ) -> laravel::Result<()> {
     create!(Feed::factory() { url: TAGS_FEED }).await?;
     let _http = client::fake()
-        .with("api.github.com/repos/laravel/rust/releases", "[]")
+        .with("api.github.com/repos/laravel/rust/releases?per_page=10", "[]")
         .prevent_stray_requests();
 
     app.post("/feeds")
@@ -446,7 +449,7 @@ async fn a_repository_without_releases_whose_tags_are_watched_is_not_added_twice
 #[laravel::test]
 async fn a_repository_without_releases_or_reachable_tags_is_refused(app: Application) {
     let _http = client::fake()
-        .with("api.github.com/repos/laravel/rust/releases", "[]")
+        .with("api.github.com/repos/laravel/rust/releases?per_page=10", "[]")
         .with("github.com/laravel/rust/releases.atom", 404)
         .prevent_stray_requests();
 
@@ -489,7 +492,7 @@ async fn the_demo_data_can_be_seeded_twice(app: Application) {
     app.seed(app::seeders::database).await;
     app.seed(app::seeders::database).await;
 
-    app.assert_database_count("feeds", 7).await;
+    app.assert_database_count("feeds", 8).await;
     app.assert_database_count("entries", 3).await;
     app.assert_database_has(
         "feeds",

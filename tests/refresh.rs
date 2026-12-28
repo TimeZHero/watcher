@@ -338,12 +338,12 @@ async fn resuming_a_feed_that_cannot_be_fetched_says_why(app: Application) -> la
 #[laravel::test]
 async fn a_feed_that_answers_too_much_is_refused(_app: Application) -> laravel::Result<()> {
     let mut feed = releases_feed(None).await?;
-    let oversized = "x".repeat(5 * 1024 * 1024 + 1);
+    let oversized = "x".repeat(20 * 1024 * 1024 + 1);
     let _http = client::fake().with("github.com/*", oversized).prevent_stray_requests();
 
     assert_eq!(
         feeds::refresh(&mut feed).await?,
-        Refresh::Failed("The response is larger than 5 MB.".to_owned())
+        Refresh::Failed("The response is larger than 20 MB.".to_owned())
     );
 
     Ok(())
@@ -481,4 +481,108 @@ async fn a_new_feed_that_answers_not_modified_is_not_watched(app: Application) {
         .assert_invalid(&["url"]);
 
     app.assert_database_count("feeds", 0).await;
+}
+
+const UNREACHABLE: &str = "The address could not be reached.";
+
+fn offline() -> client::HttpFake {
+    client::fake()
+        .with("*", client::failed_connection())
+        .prevent_stray_requests()
+}
+
+#[laravel::test]
+async fn a_feed_the_clock_could_not_reach_is_tried_again_without_a_warning(app: Application) -> laravel::Result<()> {
+    let feed = releases_feed(None).await?;
+
+    {
+        let http = offline();
+        feeds::refresh_due().await?;
+        feeds::refresh_due().await?;
+        http.assert_sent_count(2);
+    }
+    app.assert_database_has("feeds", json!({ "id": feed.id, "last_error": null }))
+        .await;
+    assert!(Feed::find_or_fail(feed.id).await?.unreachable_since.is_some());
+
+    let _http = client::fake().with("github.com/*", RELEASES).prevent_stray_requests();
+    feeds::refresh_due().await?;
+
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": feed.id, "last_error": null, "unreachable_since": null }),
+    )
+    .await;
+    app.assert_database_count("entries", 2).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_unreachable_for_an_hour_shows_why_and_is_tried_less_often(app: Application) -> laravel::Result<()> {
+    let waiting = create!(Feed::factory() {
+        url: "https://waiting.example.com/feed.xml",
+        unreachable_since: laravel::now().minus(2.hours()),
+        last_fetched_at: laravel::now().minus(4.minutes()),
+    })
+    .await?;
+    let retried = create!(Feed::factory() {
+        url: "https://retried.example.com/feed.xml",
+        unreachable_since: laravel::now().minus(2.hours()),
+        last_fetched_at: laravel::now().minus(6.minutes()),
+    })
+    .await?;
+    let http = offline();
+
+    feeds::refresh_due().await?;
+
+    http.assert_sent_count(1);
+    app.assert_database_has("feeds", json!({ "id": waiting.id, "last_error": null }))
+        .await;
+    app.assert_database_has("feeds", json!({ "id": retried.id, "last_error": UNREACHABLE }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_refresh_the_owner_asked_for_says_at_once_that_the_feed_is_unreachable(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+
+    {
+        let _http = offline();
+        assert_eq!(
+            feeds::refresh(&mut feed).await?,
+            Refresh::Failed(UNREACHABLE.to_owned())
+        );
+    }
+    app.assert_database_has("feeds", json!({ "id": feed.id, "last_error": UNREACHABLE }))
+        .await;
+
+    let _http = client::fake().with("github.com/*", RELEASES).prevent_stray_requests();
+    feeds::refresh_due().await?;
+
+    app.assert_database_has(
+        "feeds",
+        json!({ "id": feed.id, "last_error": null, "unreachable_since": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failure_the_server_answered_with_waits_for_the_next_refresh(_app: Application) -> laravel::Result<()> {
+    let mut feed = releases_feed(None).await?;
+    let http = client::fake().with("github.com/*", 503).prevent_stray_requests();
+
+    feeds::refresh(&mut feed).await?;
+    feeds::refresh_due().await?;
+
+    http.assert_sent_count(1);
+    assert_eq!(feed.unreachable_since, None);
+
+    Ok(())
 }

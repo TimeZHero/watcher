@@ -36,12 +36,28 @@ pub async fn database() -> laravel::Result<()> {
         paused_at: laravel::now()
     })
     .await?;
-    feed(
+    let mut unreachable = feed(
         "https://example.invalid/feed.xml",
         "Unreachable feed",
         None,
         Some("The address could not be reached."),
     )
+    .await?;
+    update!(unreachable {
+        unreachable_since: laravel::now().minus(2.hours())
+    })
+    .await?;
+    // Still within the hour in which an unreachable feed is tried again without a warning
+    let mut retrying = feed(
+        "https://retrying.example.invalid/feed.xml",
+        "Feed being tried again",
+        None,
+        None,
+    )
+    .await?;
+    update!(retrying {
+        unreachable_since: laravel::now()
+    })
     .await?;
 
     let mut private = feed(
@@ -55,7 +71,8 @@ pub async fn database() -> laravel::Result<()> {
         token: "seeded-token".to_owned(),
     };
     update!(private {
-        credentials: Some(seeded_credentials.seal()?)
+        credentials: Some(seeded_credentials.seal()?),
+        unreachable_since: laravel::now().minus(2.hours()),
     })
     .await?;
 

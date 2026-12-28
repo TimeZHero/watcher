@@ -21,6 +21,8 @@ pub struct Feed {
     pub credentials: Option<String>,
     /// Set while the owner has stopped the feed from being refreshed.
     pub paused_at: Option<Timestamp>,
+    /// Since when the address cannot be reached; while set, the feed is tried again soon.
+    pub unreachable_since: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

@@ -15,7 +15,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_ticks(|ticks, _| {
             ticks
-                .every(10.minutes(), actions::feeds::refresh_due)
+                .every(1.minutes(), actions::feeds::refresh_due)
                 .name("refresh-due-feeds")
                 .immediately()
                 .when(|host| host.is_server());

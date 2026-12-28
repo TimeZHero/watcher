@@ -9,9 +9,11 @@ use serde::Serialize;
 use crate::support::feed_credentials::Credentials;
 use crate::support::{github_releases, public_address};
 
-const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+/// A busy repository's releases answer weighs several megabytes: every release lists all its assets.
+pub const MAX_BODY_MEGABYTES: usize = 20;
+const MAX_BODY_BYTES: usize = MAX_BODY_MEGABYTES * 1024 * 1024;
 /// The request's own timeout restarts with every chunk, so a feed sent a few bytes at a time needs a limit on the whole.
-const MAX_FETCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
+const MAX_FETCH_TIME: std::time::Duration = std::time::Duration::from_secs(60);
 const MAX_VALIDATOR_CHARACTERS: usize = 255;
 pub const MAX_ITEMS: usize = 200;
 const ACCEPTED_TYPES: &str =
@@ -69,7 +71,7 @@ pub enum FeedError {
     InternalAddress,
     #[error("The address answered with status {0}.")]
     Status(u16),
-    #[error("The response is larger than 5 MB.")]
+    #[error("The response is larger than {MAX_BODY_MEGABYTES} MB.")]
     TooLarge,
     #[error("The address does not serve an RSS, Atom or JSON feed.")]
     NotAFeed,
@@ -124,7 +126,9 @@ async fn request(url: &str, known: &Validators, credentials: Option<&Credentials
 
     let repository = github_releases::repository(url);
 
-    let mut request = client::get(url)
+    let address = repository.map_or_else(|| url.to_owned(), |repository| repository.request_url());
+
+    let mut request = client::get(&address)
         .configure_transport(if credentials.is_some() {
             public_address::guard_within_site
         } else {

@@ -12,9 +12,13 @@ use crate::support::feed_script::{self, MAX_SCRIPT_CHARACTERS, ScriptError, Scri
 use crate::support::github_releases::{self, Collects, Repository};
 use crate::support::html;
 
-const CONCURRENT_REFRESHES: usize = 4;
+const CONCURRENT_REFRESHES: usize = 8;
 pub const ENTRIES_PER_FEED: usize = 10;
 const REFRESH_AFTER_HOURS: i64 = 6;
+/// How long a feed that cannot be reached is tried again at every tick before the failure is shown.
+const UNREACHABLE_GRACE_MINUTES: i64 = 60;
+/// How often it is tried again after that, for as long as it stays unreachable.
+const UNREACHABLE_RETRY_MINUTES: i64 = 5;
 const MAX_OVERFLOW: u64 = 1_000;
 pub const MAX_WATCHLIST_FEEDS: usize = 500;
 
@@ -53,6 +57,13 @@ pub enum Refresh {
     /// The server said the feed is the one already stored, so nothing was read again.
     Unchanged,
     Failed(String),
+}
+
+/// Who wanted a refresh: the owner, who is told at once why it failed, or the clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trigger {
+    Owner,
+    Clock,
 }
 
 /// The GitHub repository a person typed, as `owner/repo` or its page URL.
@@ -360,7 +371,16 @@ async fn rekey(feed: &Feed, items: &[FeedItem]) -> laravel::Result<()> {
 /// fetched or whose script fails keeps its entries and records why in `last_error`.
 /// A feed the server says did not change since it was last stored is not read again.
 pub async fn refresh(feed: &mut Feed) -> laravel::Result<Refresh> {
-    tracing::info!(feed = feed.id, host = feed_document::host(&feed.url), "refreshing feed");
+    refresh_for(feed, Trigger::Owner).await
+}
+
+async fn refresh_for(feed: &mut Feed, trigger: Trigger) -> laravel::Result<Refresh> {
+    tracing::info!(
+        feed = feed.id,
+        host = feed_document::host(&feed.url),
+        ?trigger,
+        "refreshing feed"
+    );
     let known = Validators {
         etag: feed.etag.clone(),
         last_modified: feed.last_modified.clone(),
@@ -376,12 +396,14 @@ pub async fn refresh(feed: &mut Feed) -> laravel::Result<Refresh> {
             update!(feed {
                 last_error: None::<String>,
                 last_fetched_at: laravel::now(),
+                unreachable_since: None::<Timestamp>,
             })
             .await?;
             tracing::info!(feed = feed.id, "feed refreshed: unchanged");
 
             Ok(Refresh::Unchanged)
         }
+        Err(FeedError::Unreachable) => fail_unreachable(feed, trigger).await,
         Err(error) => fail(feed, error.to_string()).await,
     }
 }
@@ -399,6 +421,7 @@ async fn apply(feed: &mut Feed, document: FeedDocument, validators: Validators) 
     update!(feed {
         last_error: None::<String>,
         last_fetched_at: laravel::now(),
+        unreachable_since: None::<Timestamp>,
         etag: validators.etag,
         last_modified: validators.last_modified,
     })
@@ -413,10 +436,54 @@ async fn fail(feed: &mut Feed, message: String) -> laravel::Result<Refresh> {
     update!(feed {
         last_error: Some(message.clone()),
         last_fetched_at: laravel::now(),
+        unreachable_since: None::<Timestamp>,
     })
     .await?;
 
     Ok(Refresh::Failed(message))
+}
+
+/// The machine itself may be what is offline (asleep, or awake before its network), so the
+/// feed is tried again shortly, and a refresh nobody asked for stays silent during the grace.
+async fn fail_unreachable(feed: &mut Feed, trigger: Trigger) -> laravel::Result<Refresh> {
+    let message = FeedError::Unreachable.to_string();
+    let now = laravel::now().timestamp();
+    let since = feed.unreachable_since.unwrap_or(now);
+    let shown = trigger == Trigger::Owner || !within_grace(since, now);
+    tracing::warn!(feed = feed.id, shown, "feed unreachable, it will be tried again");
+
+    let last_error = if shown {
+        Some(message.clone())
+    } else {
+        feed.last_error.clone()
+    };
+    update!(feed {
+        last_error,
+        last_fetched_at: laravel::now(),
+        unreachable_since: Some(since),
+    })
+    .await?;
+
+    Ok(Refresh::Failed(message))
+}
+
+fn within_grace(unreachable_since: Timestamp, now: Timestamp) -> bool {
+    now.as_second() - unreachable_since.as_second() < UNREACHABLE_GRACE_MINUTES * 60
+}
+
+/// A feed is due `REFRESH_AFTER_HOURS` after its last refresh. One that could not be reached
+/// is due at every check during the grace and every `UNREACHABLE_RETRY_MINUTES` after it.
+fn is_due(feed: &Feed, now: Timestamp) -> bool {
+    let Some(last_fetched_at) = feed.last_fetched_at else {
+        return true;
+    };
+    let wait_seconds = match feed.unreachable_since {
+        None => REFRESH_AFTER_HOURS * 60 * 60,
+        Some(since) if within_grace(since, now) => 0,
+        Some(_) => UNREACHABLE_RETRY_MINUTES * 60,
+    };
+
+    now.as_second() - last_fetched_at.as_second() >= wait_seconds
 }
 
 /// Stops the feed from being refreshed on its own or with every other feed. Its entries stay.
@@ -448,21 +515,32 @@ pub async fn unpause(feed: &mut Feed) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Refreshes the feeds that have gone `REFRESH_AFTER_HOURS` without one. Checked often and
-/// compared with the clock, so a machine that slept through a refresh catches up when it wakes.
+/// Refreshes the feeds that are due. Checked often and compared with the clock, so a machine
+/// that slept through a refresh, or woke up before its network, catches up shortly after.
 pub async fn refresh_due() -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
     let due_since = laravel::now().minus(REFRESH_AFTER_HOURS.hours()).timestamp();
-    let feeds = Feed::query()
+    let feeds: Vec<Feed> = Feed::query()
         .filter(Feed::paused_at.is_null())
-        .filter(Feed::last_fetched_at.is_null() | Feed::last_fetched_at.lt(due_since))
+        .filter(
+            Feed::last_fetched_at.is_null()
+                | Feed::last_fetched_at.lt(due_since)
+                | Feed::unreachable_since.is_not_null(),
+        )
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .filter(|feed| is_due(feed, now))
+        .collect();
 
     if feeds.is_empty() {
         return Ok(());
     }
     tracing::info!(feeds = feeds.len(), "refreshing feeds that are due");
-    task::map(feeds, CONCURRENT_REFRESHES, async |mut feed| refresh(&mut feed).await).await?;
+    task::map(feeds, CONCURRENT_REFRESHES, async |mut feed| {
+        refresh_for(&mut feed, Trigger::Clock).await
+    })
+    .await?;
 
     Ok(())
 }
