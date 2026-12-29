@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use laravel::console::{Console, command};
 
 use crate::standalone;
 
 const LABEL: &str = "localhost.watcher";
+const LOAD_ATTEMPTS: usize = 20;
+const LOAD_PAUSE: Duration = Duration::from_millis(500);
 
 /// Keep Watcher running: start it now, at every login, and again if it stops.
 #[command("install")]
@@ -37,11 +40,17 @@ async fn install(console: &mut Console) -> laravel::Result<u8> {
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &format!("{domain}/{LABEL}")])
         .output();
-    let loaded = Command::new("/bin/launchctl")
-        .args(["bootstrap", &domain])
-        .arg(&agent)
-        .status()?;
-    if !loaded.success() {
+    // `bootout` returns before the old agent is gone, and until then `bootstrap` is refused
+    let loaded = retried(LOAD_ATTEMPTS, LOAD_PAUSE, || {
+        let load = Command::new("/bin/launchctl")
+            .args(["bootstrap", &domain])
+            .arg(&agent)
+            .output()?;
+
+        Ok(load.status.success())
+    })?;
+    if !loaded {
+        tracing::error!("launch agent could not be loaded");
         console.error("launchctl refused to load the agent.");
         return Ok(1);
     }
@@ -76,6 +85,24 @@ async fn uninstall(console: &mut Console) -> laravel::Result<u8> {
     console.info(format!("Your data is still in {}", home.display()));
 
     Ok(0)
+}
+
+/// Runs `attempt` until it succeeds, at most `attempts` times with `pause` in between.
+fn retried(
+    attempts: usize,
+    pause: Duration,
+    mut attempt: impl FnMut() -> std::io::Result<bool>,
+) -> std::io::Result<bool> {
+    for number in 1..=attempts {
+        if attempt()? {
+            return Ok(true);
+        }
+        if number < attempts {
+            std::thread::sleep(pause);
+        }
+    }
+
+    Ok(false)
 }
 
 fn locations(console: &mut Console) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
@@ -133,6 +160,32 @@ fn escape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_refused_at_first_is_tried_until_it_succeeds() {
+        let mut calls = 0;
+
+        let succeeded = retried(5, Duration::ZERO, || {
+            calls += 1;
+            Ok(calls == 3)
+        });
+
+        assert!(succeeded.unwrap());
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn an_action_that_keeps_being_refused_is_given_up() {
+        let mut calls = 0;
+
+        let succeeded = retried(4, Duration::ZERO, || {
+            calls += 1;
+            Ok(false)
+        });
+
+        assert!(!succeeded.unwrap());
+        assert_eq!(calls, 4);
+    }
 
     #[test]
     fn the_agent_starts_the_installed_binary_and_keeps_it_alive() {
