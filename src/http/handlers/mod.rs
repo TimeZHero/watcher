@@ -7,6 +7,8 @@ pub mod reads;
 pub mod refreshes;
 pub mod script_previews;
 pub mod script_trials;
+pub mod update_checks;
+pub mod updates;
 pub mod watchlist;
 
 use laravel::inertia;

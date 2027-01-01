@@ -10,7 +10,7 @@
         "contributors": [],
         "reviewer": "",
         "diagramTop": 1,
-        "threatTop": 38,
+        "threatTop": 40,
         "diagrams": [
             {
                 "id": 0,
@@ -501,6 +501,19 @@
                                     "modelType": "STRIDE",
                                     "new": false,
                                     "number": 37,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "799ce1a8-2583-4541-8917-7dfbc1b94dec",
+                                    "title": "Update that leaves the app stopped",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "A broken or interrupted update could leave no working binary, or a request could start several updates at once.",
+                                    "mitigation": "The new binary is unpacked aside, run once, and moved into place in a single rename, so a failure at any point leaves the old one. A lock allows one install at a time, downloads are limited in size and time, and launchd starts the app again after it stops. The update request is covered by the same cross-site and host checks as every other, and can only install a published newer version.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 40,
                                     "score": ""
                                 }
                             ],
@@ -1421,8 +1434,22 @@
                             "description": "",
                             "outOfScope": false,
                             "reasonOutOfScope": "",
-                            "threats": [],
-                            "hasOpenThreats": false,
+                            "threats": [
+                                {
+                                    "id": "723bf1df-7b87-4a8c-a6a5-5a30f515b4ed",
+                                    "title": "Update replaced before it is installed",
+                                    "status": "Open",
+                                    "severity": "Medium",
+                                    "type": "Tampering",
+                                    "description": "The Update button downloads a binary and runs it as the owner. Someone able to change a published release, or the download on its way, could run their own code on the Mac.",
+                                    "mitigation": "The address is fixed to this repository's releases; only the version varies, and it must be three numbers. Requests and every redirect are https only, and the archive must match the SHA-256 published beside it. When the gh tool is installed and signed in, the checksum must have a build attestation before anything is downloaded, and the downloaded file is verified against the release workflow and the version's tag; a check that cannot be completed refuses the update. Accepted: without gh, a release replaced on GitHub together with its checksum passes, because the owner does not want the app to depend on gh. Nothing is installed without the owner pressing the button.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 39,
+                                    "score": ""
+                                }
+                            ],
+                            "hasOpenThreats": true,
                             "protocol": "HTTPS download",
                             "isEncrypted": true,
                             "isPublicNetwork": true,

@@ -19,6 +19,11 @@ pub fn configure() -> ApplicationBuilder {
                 .name("refresh-due-feeds")
                 .immediately()
                 .when(|host| host.is_server());
+            ticks
+                .every(1.minutes(), actions::updates::check_when_due)
+                .name("check-for-update")
+                .immediately()
+                .when(|host| host.is_server() && standalone::is_standalone());
         })
         .with_routing(|routing, _| {
             routing.web(routes::web::routes).health("/up");

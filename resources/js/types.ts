@@ -96,6 +96,15 @@ export interface ScriptTrial {
     outcome: { kept: Record<string, string> } | 'discarded' | { error: string };
 }
 
+/** What every page receives. */
+export interface AppProps {
+    [name: string]: unknown;
+    name: string;
+    version: string;
+    /** The newer version that can be installed, if the last check found one. */
+    update: string | null;
+}
+
 export interface Notice {
     kind: 'success' | 'info' | 'failure';
     message: string;

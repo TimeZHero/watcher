@@ -22,7 +22,7 @@ To check that a download was built by this repository's release workflow, before
 gh attestation verify watcher-macos-arm64.tar.gz --repo TimeZHero/watcher
 ```
 
-- **Update**: download the newer release and run `./watcher install` again.
+- **Update**: the app looks for a newer release once a day and then shows an Update button at the top; "Check for updates" in the menu beside it looks right away. A download must match its published checksum and, when `gh` is installed and signed in, its build attestation. Version 1.1.1 and older have no button: download the newer release and run `./watcher install` again.
 - **Stop**: `~/Library/Application\ Support/watcher/bin/watcher uninstall`.
 - **Data**: `~/Library/Application Support/watcher`. Delete the folder to start over.
 

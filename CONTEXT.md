@@ -72,6 +72,10 @@ A release binary: it carries its own pages and keeps its database, key and logs 
 **Data folder**:
 Where a standalone binary keeps everything it writes: `~/Library/Application Support/watcher` on macOS.
 
+**Update**:
+A published release newer than the running version. Found by a daily check or on request, installed only when the owner asks.
+_Italian_: Aggiornamento
+
 ## Invariants
 
 - An entry belongs to exactly one feed; removing the feed removes its entries.

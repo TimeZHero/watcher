@@ -1,20 +1,8 @@
 import { router } from '@inertiajs/react';
 import { useEffect } from 'react';
+import { currentPulse } from '../pulse';
 
 const CHECK_EVERY_MILLISECONDS = 60_000;
-
-async function currentStamp(): Promise<string | null> {
-    try {
-        const response = await fetch('/pulse', { headers: { Accept: 'application/json' } });
-        const pulse: unknown = response.ok ? await response.json() : null;
-
-        return typeof pulse === 'object' && pulse !== null && 'stamp' in pulse && typeof pulse.stamp === 'string'
-            ? pulse.stamp
-            : null;
-    } catch {
-        return null;
-    }
-}
 
 /**
  * Keeps the page's data current without reloading it on a timer: once a minute, and only while the tab
@@ -31,7 +19,7 @@ export function useLiveData() {
             }
 
             isChecking = true;
-            const stamp = await currentStamp();
+            const stamp = (await currentPulse())?.stamp ?? null;
             isChecking = false;
 
             if (stamp !== null && knownStamp !== null && stamp !== knownStamp) {

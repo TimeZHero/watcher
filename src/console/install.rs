@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use laravel::console::{Console, command};
 
-use crate::standalone;
+use crate::standalone::{self, AGENT_LABEL as LABEL};
 
-const LABEL: &str = "localhost.watcher";
 const LOAD_ATTEMPTS: usize = 20;
 const LOAD_PAUSE: Duration = Duration::from_millis(500);
 

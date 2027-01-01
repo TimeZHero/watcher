@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 include!(concat!(env!("OUT_DIR"), "/bundled_files.rs"));
 
 pub const PORT: u16 = 4747;
+/// The name launchd knows the installed app by.
+pub const AGENT_LABEL: &str = "localhost.watcher";
 const PREPARED: &str = "WATCHER_PREPARED";
 /// What the lack of a sign-in rests on, so the environment a release is started from cannot change it:
 /// production checks the request's host, and loopback keeps other machines out.
