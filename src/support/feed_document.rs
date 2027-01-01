@@ -1,13 +1,13 @@
 use feed_rs::model::{Entry as ParsedEntry, Link};
 use feed_rs::parser;
-use laravel::http::client::{self, reqwest::Url};
+use laravel::http::client::{self, StreamedResponse, reqwest::Url};
 use laravel::prelude::*;
 use laravel::stream::TryStreamExt;
 use laravel::time::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::support::feed_credentials::Credentials;
-use crate::support::{github_releases, public_address};
+use crate::support::{github_issues, github_releases, public_address};
 
 /// A busy repository's releases answer weighs several megabytes: every release lists all its assets.
 pub const MAX_BODY_MEGABYTES: usize = 20;
@@ -32,7 +32,7 @@ pub struct FeedDocument {
 }
 
 /// One entry as the feed publishes it, before the feed's script and sanitizing.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct FeedItem {
     pub guid: String,
     pub title: String,
@@ -125,6 +125,8 @@ async fn request(url: &str, known: &Validators, credentials: Option<&Credentials
     }
 
     let repository = github_releases::repository(url);
+    let issue = github_issues::issue(url);
+    let is_github_api = repository.is_some() || issue.is_some();
 
     let address = repository.map_or_else(|| url.to_owned(), |repository| repository.request_url());
 
@@ -135,7 +137,7 @@ async fn request(url: &str, known: &Validators, credentials: Option<&Credentials
             public_address::guard
         })
         .redact_url()
-        .accept(if repository.is_some() {
+        .accept(if is_github_api {
             github_releases::ACCEPTED_TYPE
         } else {
             ACCEPTED_TYPES
@@ -180,7 +182,7 @@ async fn request(url: &str, known: &Validators, credentials: Option<&Credentials
         return Err(match status {
             401 if credentials.is_some() => FeedError::CredentialsRefused,
             401 => FeedError::SignInNeeded,
-            403 | 429 if repository.is_some() => FeedError::RateLimited,
+            403 | 429 if is_github_api => FeedError::RateLimited,
             403 if credentials.is_some() => FeedError::CredentialsRefused,
             _ => FeedError::Status(status),
         });
@@ -191,21 +193,29 @@ async fn request(url: &str, known: &Validators, credentials: Option<&Credentials
         last_modified: validator(response.header("last-modified")),
     };
 
+    let body = read_body(response, MAX_BODY_BYTES).await?;
+
+    let document = match (repository, issue) {
+        (Some(repository), _) => github_releases::parse(repository, &body),
+        (_, Some(issue)) => github_issues::parse(issue, &body),
+        (None, None) => parse(url, &body),
+    }?;
+
+    Ok(Fetched::Changed { document, validators })
+}
+
+/// Reads the answer to its end, giving up as soon as it is larger than `max_bytes`.
+pub async fn read_body(response: StreamedResponse, max_bytes: usize) -> Result<Vec<u8>, FeedError> {
     let mut body = Vec::new();
     let mut chunks = response.chunks();
     while let Some(chunk) = chunks.try_next().await.map_err(|_| FeedError::Unreachable)? {
-        if body.len() + chunk.len() > MAX_BODY_BYTES {
+        if body.len() + chunk.len() > max_bytes {
             return Err(FeedError::TooLarge);
         }
         body.extend_from_slice(&chunk);
     }
 
-    let document = match repository {
-        Some(repository) => github_releases::parse(repository, &body),
-        None => parse(url, &body),
-    }?;
-
-    Ok(Fetched::Changed { document, validators })
+    Ok(body)
 }
 
 fn validator(value: Option<&str>) -> Option<String> {

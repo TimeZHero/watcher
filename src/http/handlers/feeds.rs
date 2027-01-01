@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -10,26 +12,39 @@ use crate::actions::feeds::{EditError, FeedChanges, NewFeed, WatchError, Watchin
 use crate::models::Feed;
 use crate::support::feed_credentials::{Credentials, CredentialsError, Kind, Parts};
 use crate::support::feed_document;
+use crate::support::feed_script::{self, ScriptFeed};
+use crate::support::github_issues;
 use crate::support::github_releases::{self, Collects};
 
 /// Where a feed's entries come from, without the address itself.
 #[derive(Serialize)]
 struct Source {
-    /// `owner/repo` for a GitHub repository, the host for any other feed.
+    /// `owner/repo` for a GitHub repository, `owner/repo#123` for an issue, the host for any other feed.
     label: String,
     collects: Option<Collects>,
+    is_issue: bool,
 }
 
 impl Source {
     fn of(url: &str) -> Self {
+        if let Some(issue) = github_issues::issue(url) {
+            return Self {
+                label: issue.slug(),
+                collects: None,
+                is_issue: true,
+            };
+        }
+
         match github_releases::watched(url) {
             Some((repository, collects)) => Self {
                 label: repository.slug(),
                 collects: Some(collects),
+                is_issue: false,
             },
             None => Self {
                 label: feed_document::host(url).to_owned(),
                 collects: None,
+                is_issue: false,
             },
         }
     }
@@ -39,6 +54,7 @@ impl Source {
 struct FeedRow {
     id: i64,
     title: String,
+    folder: Option<String>,
     source: Source,
     site_url: Option<String>,
     has_script: bool,
@@ -64,6 +80,7 @@ pub async fn index() -> laravel::Result<Page> {
             is_paused: feed.paused_at.is_some(),
             source: Source::of(&feed.url),
             title: feed.title,
+            folder: feed.folder,
             site_url: feed.site_url,
             last_fetched_at: feed.last_fetched_at,
             last_error: feed.last_error,
@@ -78,6 +95,8 @@ pub async fn index() -> laravel::Result<Page> {
 pub struct StoreFeed {
     #[validate(required, max_length(2048))]
     url: String,
+    #[validate(max_length(100))]
+    folder: Option<String>,
     #[validate(one_of([Collects::Releases, Collects::Tags]))]
     collects: Option<Collects>,
     #[validate(one_of([Kind::None, Kind::Basic, Kind::Bearer, Kind::Header]))]
@@ -110,6 +129,7 @@ pub async fn store(Valid(input): Valid<StoreFeed>) -> laravel::Result<Redirect> 
     let new = NewFeed {
         input: &input.url,
         collects: input.collects.unwrap_or_default(),
+        folder: input.folder.as_deref(),
         credentials,
         ..NewFeed::default()
     };
@@ -136,9 +156,12 @@ pub async fn store(Valid(input): Valid<StoreFeed>) -> laravel::Result<Redirect> 
 struct EditedFeed {
     id: i64,
     title: String,
+    folder: Option<String>,
     source: Source,
     site_url: Option<String>,
     script: Option<String>,
+    /// What a script reads from the feed's sample entry, by name; `None` for a feed without entries.
+    sample: Option<BTreeMap<String, String>>,
     /// How the feed signs in, never with what; `None` also when the stored credentials cannot be read.
     auth_kind: Option<Kind>,
     is_paused: bool,
@@ -153,12 +176,22 @@ fn stored_kind(feed: &Feed) -> Option<Kind> {
         .map(|credentials| credentials.kind())
 }
 
-pub async fn edit(feed: Feed) -> Page {
+pub async fn edit(feed: Feed) -> laravel::Result<Page> {
+    let folders = actions::feeds::folders().await?;
+    let sample = actions::feeds::sample(&feed).await?.map(|sample| {
+        let mut values = feed_script::readable(&ScriptFeed::from(&feed), &sample.item);
+        if sample.is_stored_entry {
+            values.retain(|name, _| !actions::feeds::NOT_STORED.contains(&name.as_str()));
+        }
+        values
+    });
     let feed = EditedFeed {
         id: feed.id,
         source: Source::of(&feed.url),
         auth_kind: stored_kind(&feed),
+        sample,
         title: feed.title,
+        folder: feed.folder,
         site_url: feed.site_url,
         script: feed.script,
         is_paused: feed.paused_at.is_some(),
@@ -166,7 +199,7 @@ pub async fn edit(feed: Feed) -> Page {
         last_error: feed.last_error,
     };
 
-    inertia::render("Feeds/Edit", props! { feed })
+    Ok(inertia::render("Feeds/Edit", props! { feed, folders }))
 }
 
 #[laravel::input]
@@ -174,6 +207,8 @@ pub async fn edit(feed: Feed) -> Page {
 pub struct UpdateFeed {
     #[validate(required, max_length(255))]
     title: String,
+    #[validate(max_length(100))]
+    folder: Option<String>,
     #[validate(max_length(20000))]
     script: Option<String>,
     #[validate(one_of([Collects::Releases, Collects::Tags]))]
@@ -202,6 +237,8 @@ pub async fn update(mut feed: Feed, Valid(input): Valid<UpdateFeed>) -> laravel:
     };
     let changes = FeedChanges {
         title: Some(&input.title),
+        // An empty input arrives as nothing
+        folder: Some(input.folder.as_deref().unwrap_or_default()),
         script: input.script,
         collects: input.collects,
         credentials,

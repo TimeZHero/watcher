@@ -5,11 +5,13 @@ export type Collects = 'releases' | 'tags';
 export interface Source {
     label: string;
     collects: Collects | null;
+    is_issue: boolean;
 }
 
 export interface FeedLink {
     id: number;
     title: string;
+    folder: string | null;
     unread: number;
     has_error: boolean;
     is_paused: boolean;
@@ -43,6 +45,7 @@ export interface Paginated<Item> {
 export interface Feed {
     id: number;
     title: string;
+    folder: string | null;
     source: Source;
     site_url: string | null;
     has_script: boolean;
@@ -56,9 +59,12 @@ export interface Feed {
 export interface EditedFeed {
     id: number;
     title: string;
+    folder: string | null;
     source: Source;
     site_url: string | null;
     script: string | null;
+    /** What a script reads from the newest entry, by name; `null` for a feed without entries. */
+    sample: Record<string, string> | null;
     /** How the feed signs in; the credentials themselves never reach the page. */
     auth_kind: AuthKind | null;
     is_paused: boolean;
@@ -70,6 +76,24 @@ export interface ScriptPreview {
     kept: string[];
     discarded: string[];
     error: string | null;
+}
+
+/** Something that can follow a dot in a script. */
+export interface Completion {
+    name: string;
+    /** What is written before and after where the cursor goes. */
+    before: string;
+    after: string;
+    meaning: string;
+    /** What it gives for the sample entry, when it needs no arguments. */
+    value: string | null;
+}
+
+/** What an unsaved script does to the feed's sample entry. */
+export interface ScriptTrial {
+    expression: { value: string } | { error: string } | null;
+    completions: Completion[];
+    outcome: { kept: Record<string, string> } | 'discarded' | { error: string };
 }
 
 export interface Notice {

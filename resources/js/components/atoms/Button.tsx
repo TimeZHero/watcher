@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import Icon, { type IconName } from './Icon';
 
 interface Look {
-    /** `destructive` is a danger being confirmed; `mark` is a ghost in the primary colour. */
-    variant?: 'primary' | 'secondary' | 'danger' | 'destructive' | 'ghost' | 'mark';
+    /** `destructive` is a danger being confirmed; `mark` is a ghost in the primary colour; `folder` heads a group. */
+    variant?: 'primary' | 'secondary' | 'danger' | 'destructive' | 'ghost' | 'mark' | 'folder';
     size?: 'medium' | 'small';
     icon?: IconName;
     /** What the button does, for when it shows only an icon or its text needs the context of its row. */

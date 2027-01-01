@@ -1,6 +1,6 @@
 # watcher
 
-A personal feed reader. It watches any RSS, Atom or JSON feed, GitHub releases included, and can run a script per feed to discard or rewrite entries.
+A personal feed reader. It watches any RSS, Atom or JSON feed, GitHub releases and issues included, and can run a script per feed to discard or rewrite entries.
 
 It runs on your Mac as one binary at `http://localhost:4747`, with no sign-in: only your own machine can reach it.
 
@@ -29,6 +29,8 @@ gh attestation verify watcher-macos-arm64.tar.gz --repo TimeZHero/watcher
 ## Use
 
 - **Add a feed** on the Feeds page: a feed address, or a GitHub repository as `owner/repo` (its releases by default, or every tag).
+- **Follow an issue**: paste the address of a GitHub issue or pull request, or `owner/repo#123`. A new entry appears when it is closed, merged or reopened; comments are ignored.
+- **Folders**: type a folder name when adding or editing a feed. Folders open and close in the sidebar and on the Feeds page.
 - **Private feeds**: "This feed needs a sign-in" takes a username and password, a bearer token or a custom header. Https only; credentials are not part of an export.
 - **Refresh**: feeds refresh on their own every 6 hours; the Refresh buttons do it now. A feed that could not be reached (the Mac was asleep or offline) is tried again every minute, and shows a warning only after an hour.
 - **Pause** a feed from its menu to stop refreshing it without removing it.
@@ -37,7 +39,7 @@ gh attestation verify watcher-macos-arm64.tar.gz --repo TimeZHero/watcher
 
 ### Scripts
 
-A feed can have a [Rhai](https://rhai.rs/book/) script, on its Edit page. It runs once per entry: `false` discards the entry, and assigning `entry.title`, `entry.url`, `entry.author` or `entry.content` changes what is stored. **Preview** shows the result before saving.
+A feed can have a [Rhai](https://rhai.rs/book/) script, on its Edit page. It runs once per entry: `false` discards the entry, and assigning `entry.title`, `entry.url`, `entry.author` or `entry.content` changes what is stored. The Edit page lists every field a script can use with its value in the newest entry, and suggests fields and methods with their result as you type. **Preview** shows the result before saving.
 
 ```rhai
 // Skip pre-releases

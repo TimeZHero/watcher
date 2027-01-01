@@ -7,7 +7,7 @@ use crate::support::feed_document::{
     truncate,
 };
 
-const API_PREFIX: &str = "https://api.github.com/repos/";
+pub(super) const API_PREFIX: &str = "https://api.github.com/repos/";
 const API_SUFFIX: &str = "/releases";
 
 /// Asks for release notes as rendered HTML (`body_html`) instead of Markdown.
@@ -17,7 +17,7 @@ pub const ACCEPTED_TYPE: &str = "application/vnd.github.html+json";
 /// which for some repositories is over 20 MB.
 const RELEASES_PER_REQUEST: usize = 10;
 
-const PAGE_PREFIX: &str = "https://github.com/";
+pub(super) const PAGE_PREFIX: &str = "https://github.com/";
 const TAG_FEED_SUFFIXES: [&str; 2] = ["/releases.atom", "/tags.atom"];
 
 /// What a watched repository's feed lists: published releases only, or every tag.

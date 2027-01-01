@@ -12,6 +12,7 @@ fn listed(url: &str, title: &str, script: Option<&str>) -> WatchlistFeed {
         url: url.to_owned(),
         title: Some(title.to_owned()),
         script: script.map(str::to_owned),
+        folder: Some(String::new()),
         paused: Some(false),
     }
 }
@@ -206,6 +207,7 @@ async fn feeds_that_cannot_be_imported_are_skipped_with_the_reason(app: Applicat
                 url: "http://127.0.0.1/feed.xml".to_owned(),
                 title: None,
                 script: None,
+                folder: None,
                 paused: None,
             },
         ],
@@ -269,6 +271,44 @@ async fn a_watched_feed_whose_credentials_cannot_be_read_takes_the_files_script_
         json!({ "id": watched.id, "script": DISCARD_CANDIDATES, "last_error": UNREADABLE }),
     )
     .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn folders_travel_with_the_file_and_an_older_file_leaves_them_alone(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().prevent_stray_requests();
+    let watched = create!(Feed::factory() {
+        url: "https://example.com/feed.xml",
+        title: "Example",
+        folder: "News".to_owned(),
+    })
+    .await?;
+    let exported = feeds::export().await?;
+    assert_eq!(exported.feeds[0].folder.as_deref(), Some("News"));
+
+    feeds::import(serde_json::from_value(
+        json!({ "feeds": [{ "url": watched.url, "title": "Example" }] }),
+    )?)
+    .await?;
+    app.assert_database_has("feeds", json!({ "id": watched.id, "folder": "News" }))
+        .await;
+
+    feeds::import(Watchlist {
+        feeds: vec![
+            listed(&watched.url, "Example", None),
+            WatchlistFeed {
+                folder: Some("Tools".to_owned()),
+                paused: Some(true),
+                ..listed("https://tools.example.com/feed.xml", "Tools feed", None)
+            },
+        ],
+    })
+    .await?;
+    app.assert_database_has("feeds", json!({ "id": watched.id, "folder": null }))
+        .await;
+    app.assert_database_has("feeds", json!({ "title": "Tools feed", "folder": "Tools" }))
+        .await;
 
     Ok(())
 }

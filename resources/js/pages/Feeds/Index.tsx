@@ -2,15 +2,28 @@ import { router, usePage } from '@inertiajs/react';
 import Alert from '../../components/atoms/Alert';
 import Button from '../../components/atoms/Button';
 import EmptyState from '../../components/atoms/EmptyState';
+import Folder from '../../components/molecules/Folder';
 import FileButton from '../../components/molecules/FileButton';
 import PageHeader from '../../components/molecules/PageHeader';
 import FeedItem from '../../components/organisms/FeedItem';
 import Layout from '../../components/organisms/Layout';
 import WatchForm from '../../components/organisms/WatchForm';
+import { folderNames, groupByFolder } from '../../folders';
 import { useRequest } from '../../hooks/useRequest';
 import type { Feed } from '../../types';
 
+function FeedList({ feeds }: { feeds: Feed[] }) {
+    return (
+        <ul className="list">
+            {feeds.map((feed) => (
+                <FeedItem key={feed.id} feed={feed} />
+            ))}
+        </ul>
+    );
+}
+
 export default function Index({ feeds }: { feeds: Feed[] }) {
+    const groups = groupByFolder(feeds);
     const errors = usePage().props.errors;
     const refresh = useRequest('post', '/refreshes');
 
@@ -49,14 +62,24 @@ export default function Index({ feeds }: { feeds: Feed[] }) {
                 </PageHeader>
                 {errors.watchlist !== undefined && <Alert kind="failure">{errors.watchlist}</Alert>}
 
-                <WatchForm />
+                <WatchForm folders={folderNames(feeds)} />
 
                 {feeds.length > 0 ? (
-                    <ul className="list">
-                        {feeds.map((feed) => (
-                            <FeedItem key={feed.id} feed={feed} />
-                        ))}
-                    </ul>
+                    groups.map((group) =>
+                        groups.length === 1 && group.folder === null ? (
+                            <FeedList key="" feeds={group.feeds} />
+                        ) : (
+                            <Folder
+                                key={group.folder ?? ''}
+                                name={group.folder}
+                                count={group.feeds.length}
+                                hasError={group.feeds.some((feed) => feed.last_error !== null)}
+                                isCard
+                            >
+                                <FeedList feeds={group.feeds} />
+                            </Folder>
+                        ),
+                    )
                 ) : (
                     <EmptyState title="No feeds yet" />
                 )}

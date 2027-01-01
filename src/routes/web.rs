@@ -1,6 +1,8 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{entries, entry_reads, feeds, pauses, pulse, reads, refreshes, script_previews, watchlist};
+use crate::http::handlers::{
+    entries, entry_reads, feeds, pauses, pulse, reads, refreshes, script_previews, script_trials, watchlist,
+};
 
 pub fn routes(route: &mut Router) {
     route.get("/", entries::index);
@@ -14,6 +16,7 @@ pub fn routes(route: &mut Router) {
     route.put("/feeds/{feed}", feeds::update);
     route.delete("/feeds/{feed}", feeds::destroy);
     route.post("/feeds/{feed}/script-preview", script_previews::store);
+    route.post("/feeds/{feed}/script-trial", script_trials::store);
     route.post("/feeds/{feed}/pause", pauses::store);
     route.delete("/feeds/{feed}/pause", pauses::destroy);
     route.post("/refreshes", refreshes::store);

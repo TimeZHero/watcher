@@ -26,6 +26,12 @@ What a feed that is not public needs with every request: a username and password
 **Script**:
 Rhai code attached to one feed, run once per entry on every refresh.
 
+**Sample**:
+The newest entry of a feed as last served, before its script. Each refresh replaces it. A feed that has none yet uses its newest stored entry.
+
+**Trial**:
+Running an unsaved script on the sample while it is being written. Unlike a preview, it makes no request and covers one entry.
+
 **Discard**:
 A script's decision to drop an entry. A discarded entry is not stored, and is deleted if it already was.
 
@@ -38,11 +44,18 @@ A release is a version a GitHub repository has published; a tag is only a marker
 **Collects**:
 What a watched GitHub repository's feed lists: its releases (the default) or its tags.
 
+**Issue**:
+A GitHub issue or pull request watched for its status. Each status it takes (opened, closed with its reason, merged, reopened) is one entry; comments are not.
+
+**Folder**:
+A name the owner groups feeds under. A feed is in one folder or in none, and a folder exists for as long as a feed names it.
+_Italian_: Cartella
+
 **Pause / Resume**:
 A paused feed keeps its entries but is no longer refreshed on its own. Resuming undoes it and refreshes the feed.
 
 **Watchlist**:
-Every feed with its title, script and pause state, as one exported or imported JSON file. It holds no entries.
+Every feed with its title, folder, script and pause state, as one exported or imported JSON file. It holds no entries.
 
 **Prune**:
 Deleting every entry of a feed beyond its 10 newest.

@@ -9,9 +9,11 @@ import ConfirmButton from '../../components/molecules/ConfirmButton';
 import FeedBadges from '../../components/molecules/FeedBadges';
 import FeedMeta from '../../components/molecules/FeedMeta';
 import PauseButton from '../../components/molecules/PauseButton';
+import FolderPicker from '../../components/molecules/FolderPicker';
 import FormField, { describedBy } from '../../components/molecules/FormField';
 import PageHeader from '../../components/molecules/PageHeader';
 import Layout from '../../components/organisms/Layout';
+import ScriptEditor from '../../components/organisms/ScriptEditor';
 import ScriptPreviewCard from '../../components/organisms/ScriptPreviewCard';
 import ScriptReference from '../../components/organisms/ScriptReference';
 import { authData } from '../../auth';
@@ -22,11 +24,12 @@ function isPreview(value: unknown): value is ScriptPreview {
     return typeof value === 'object' && value !== null && 'kept' in value && 'discarded' in value;
 }
 
-export default function Edit({ feed }: { feed: EditedFeed }) {
+export default function Edit({ feed, folders }: { feed: EditedFeed; folders: string[] }) {
     const flashed = usePage().flash.preview;
     const preview = isPreview(flashed) ? flashed : null;
     const form = useForm({
         title: feed.title,
+        folder: feed.folder ?? '',
         script: feed.script ?? '',
         collects: feed.source.collects,
         ...authData(feed.auth_kind ?? 'none'),
@@ -40,18 +43,18 @@ export default function Edit({ feed }: { feed: EditedFeed }) {
 
     return (
         <Layout title={feed.title} section="feeds">
-            <main className="page">
-                <Button variant="ghost" size="small" icon="back" href="/feeds">
-                    Feeds
-                </Button>
-                <p className="badges">
+            <main className="page wide">
+                <div className="actions">
+                    <Button variant="ghost" size="small" icon="back" href="/feeds">
+                        Feeds
+                    </Button>
                     <FeedBadges
                         source={feed.source}
                         hasScript={feed.script !== null}
                         hasCredentials={feed.auth_kind !== null}
                         isPaused={feed.is_paused}
                     />
-                </p>
+                </div>
                 <PageHeader
                     title={feed.title}
                     actions={
@@ -74,88 +77,84 @@ export default function Edit({ feed }: { feed: EditedFeed }) {
 
                 <Card>
                     <form className="stack" onSubmit={save}>
-                        <FormField label="Title" control="title" error={form.errors.title}>
-                            <input
-                                id="title"
-                                value={form.data.title}
-                                onChange={(event) => form.setData('title', event.target.value)}
-                                required
-                                aria-invalid={form.errors.title !== undefined}
-                                aria-describedby={describedBy('title')}
-                            />
-                        </FormField>
-
-                        {collects !== null && (
-                            <FormField
-                                label="Collect"
-                                hint={`${COLLECTS_HINT} Switching keeps the read state of the entries both lists share.`}
-                                error={form.errors.collects}
-                            >
-                                <Segmented
-                                    label="Collect"
-                                    options={COLLECTS_OPTIONS}
-                                    value={collects}
-                                    onChange={(chosen) => form.setData('collects', chosen)}
+                        <div className="pair">
+                            <FormField label="Title" control="title" error={form.errors.title}>
+                                <input
+                                    id="title"
+                                    value={form.data.title}
+                                    onChange={(event) => form.setData('title', event.target.value)}
+                                    required
+                                    aria-invalid={form.errors.title !== undefined}
+                                    aria-describedby={describedBy('title')}
                                 />
                             </FormField>
-                        )}
+                            <FormField label="Folder" control="folder" error={form.errors.folder}>
+                                <FolderPicker
+                                    value={form.data.folder}
+                                    folders={folders}
+                                    hasError={form.errors.folder !== undefined}
+                                    onChange={(folder) => form.setData('folder', folder)}
+                                />
+                            </FormField>
 
-                        <AuthFields
-                            data={form.data}
-                            errors={form.errors}
-                            stored={feed.auth_kind}
-                            onKind={(kind) => form.setData('auth_kind', kind)}
-                            onField={(field, value) => form.setData(field, value)}
-                        />
-
-                        <FormField
-                            label="Script"
-                            control="script"
-                            hint="Optional. Runs on every entry to discard or rewrite it."
-                            error={form.errors.script}
-                        >
-                            <textarea
-                                id="script"
-                                rows={10}
-                                value={form.data.script}
-                                onChange={(event) => form.setData('script', event.target.value)}
-                                spellCheck={false}
-                                autoComplete="off"
-                                placeholder="!entry.prerelease"
-                                aria-invalid={form.errors.script !== undefined}
-                                aria-describedby={describedBy('script')}
+                            {collects !== null && (
+                                <FormField
+                                    label="Collect"
+                                    hint={`${COLLECTS_HINT} Switching keeps the read state of shared entries.`}
+                                    error={form.errors.collects}
+                                >
+                                    <Segmented
+                                        label="Collect"
+                                        options={COLLECTS_OPTIONS}
+                                        value={collects}
+                                        onChange={(chosen) => form.setData('collects', chosen)}
+                                    />
+                                </FormField>
+                            )}
+                            <AuthFields
+                                data={form.data}
+                                errors={form.errors}
+                                stored={feed.auth_kind}
+                                onKind={(kind) => form.setData('auth_kind', kind)}
+                                onField={(field, value) => form.setData(field, value)}
                             />
-                        </FormField>
+                        </div>
 
-                        <div className="actions">
-                            <Button variant="primary" type="submit" busy={form.processing}>
-                                Save
-                            </Button>
-                            <Button
-                                disabled={form.processing}
-                                onClick={() => form.post(`/feeds/${feed.id}/script-preview`, { preserveScroll: true })}
+                        <ScriptEditor
+                            feed={feed}
+                            script={form.data.script}
+                            error={form.errors.script}
+                            onChange={(script) => form.setData('script', script)}
+                        />
+                        <ScriptReference />
+
+                        <div className="actions spread">
+                            <div className="actions">
+                                <Button variant="primary" type="submit" busy={form.processing}>
+                                    Save
+                                </Button>
+                                <Button
+                                    disabled={form.processing}
+                                    onClick={() =>
+                                        form.post(`/feeds/${feed.id}/script-preview`, { preserveScroll: true })
+                                    }
+                                >
+                                    Preview the script
+                                </Button>
+                            </div>
+                            <ConfirmButton
+                                icon="trash"
+                                label={`Stop watching ${feed.title} and remove its entries`}
+                                confirmation="Remove it and its entries?"
+                                onConfirm={() => router.delete(`/feeds/${feed.id}`)}
                             >
-                                Preview the script
-                            </Button>
+                                Remove this feed
+                            </ConfirmButton>
                         </div>
                     </form>
                 </Card>
 
                 {preview !== null && <ScriptPreviewCard preview={preview} />}
-
-                <ScriptReference />
-
-                <Card title="Stop watching">
-                    <p className="meta">Removes the feed and the entries stored for it.</p>
-                    <ConfirmButton
-                        icon="trash"
-                        label={`Stop watching ${feed.title}`}
-                        confirmation="Remove it?"
-                        onConfirm={() => router.delete(`/feeds/${feed.id}`)}
-                    >
-                        Remove this feed
-                    </ConfirmButton>
-                </Card>
             </main>
         </Layout>
     );

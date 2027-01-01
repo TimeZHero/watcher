@@ -6,7 +6,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::actions::feeds::{self, FeedChanges, MAX_WATCHLIST_FEEDS, NewFeed, Refresh, Watching, Watchlist};
+use crate::actions::feeds::{
+    self, FeedChanges, MAX_FOLDER_CHARACTERS, MAX_WATCHLIST_FEEDS, NewFeed, Refresh, Watching, Watchlist,
+};
 use crate::models::{Entry, Feed};
 use crate::support::feed_credentials::{Change, Credentials, Parts};
 use crate::support::feed_document::{FeedItem, MAX_URL_CHARACTERS};
@@ -20,9 +22,9 @@ const INVALID_PARAMS: i64 = -32602;
 const DEFAULT_ENTRIES: u64 = 30;
 const MAX_ENTRIES: u64 = 200;
 
-const INSTRUCTIONS: &str = r#"Watcher is a feed reader. Use these tools to watch feeds (any RSS, Atom or JSON Feed address, or a GitHub repository as `owner/repo`, which collects its published releases unless `collects` is `tags`) and to give a feed a script.
+const INSTRUCTIONS: &str = r#"Watcher is a feed reader. Use these tools to watch feeds (any RSS, Atom or JSON Feed address, a GitHub repository as `owner/repo`, which collects its published releases unless `collects` is `tags`, or a GitHub issue or pull request as its address or `owner/repo#123`, which gets a new entry each time its status changes), to group feeds in folders and to give a feed a script.
 
-A script is Rhai and runs once per entry. It sees `entry` (`title`, `url`, `author`, `content`, `categories` as an array of strings, `prerelease` as a boolean that only GitHub releases set, `published_at` as an ISO 8601 string) and `feed` (`title`, `url`). When the script's value is `false` the entry is discarded; any other value keeps it. Assigning `entry.title`, `entry.url`, `entry.author` or `entry.content` changes what is stored.
+A script is Rhai and runs once per entry. It sees `entry` (`title`, `url`, `author`, `content`, `categories` as an array of strings (the labels, for a GitHub issue), `prerelease` as a boolean that only GitHub releases set, `published_at` as an ISO 8601 string) and `feed` (`title`, `url`). When the script's value is `false` the entry is discarded; any other value keeps it. Assigning `entry.title`, `entry.url`, `entry.author` or `entry.content` changes what is stored.
 
 Examples: `!entry.prerelease` discards GitHub pre-releases; `!entry.title.to_lower().contains("-rc")` discards by title.
 
@@ -109,6 +111,11 @@ fn initialize(parameters: &Value) -> Value {
 fn tool_definitions() -> Value {
     let feed_id = json!({ "type": "integer", "description": "The feed's id, from list_feeds." });
     let script = json!({ "type": "string", "description": "Rhai source, run once per entry." });
+    let folder = json!({
+        "type": "string",
+        "maxLength": MAX_FOLDER_CHARACTERS,
+        "description": "The folder the feed is grouped under. A new name creates it; empty means no folder.",
+    });
     let collects = json!({
         "type": "string",
         "enum": ["releases", "tags"],
@@ -137,12 +144,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "add_feed",
-            "description": "Start watching a feed. `url` is a feed address or a GitHub repository as owner/repo. Fails when the address does not serve a feed. An optional script is applied to the first fetch. A repository that has never published a release is watched through its tags; `tags_instead` says so.",
+            "description": "Start watching a feed. `url` is a feed address, a GitHub repository as owner/repo, or a GitHub issue or pull request (its address or owner/repo#123). Fails when the address does not serve a feed. An optional script is applied to the first fetch. A repository that has never published a release is watched through its tags; `tags_instead` says so.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": { "type": "string" },
                     "title": { "type": "string", "description": "Replaces the title the feed gives itself." },
+                    "folder": folder,
                     "script": script,
                     "collects": collects,
                     "auth": auth,
@@ -161,12 +169,13 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "update_feed",
-            "description": "Rename a feed, replace its script, pause or resume it, or move a GitHub repository between releases and tags. An empty script removes it. Changes are applied to stored entries at once. A paused feed keeps its entries but is not refreshed on its own or by refresh_feeds without a feed_id.",
+            "description": "Rename a feed, move it to a folder, replace its script, pause or resume it, or move a GitHub repository between releases and tags. An empty script removes it. Changes are applied to stored entries at once. A paused feed keeps its entries but is not refreshed on its own or by refresh_feeds without a feed_id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "feed_id": feed_id,
                     "title": { "type": "string" },
+                    "folder": folder,
                     "script": script,
                     "collects": collects,
                     "paused": { "type": "boolean" },
@@ -199,12 +208,12 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "export_feeds",
-            "description": "Every feed's address, title and script, in the shape import_feeds takes.",
+            "description": "Every feed's address, title, folder and script, in the shape import_feeds takes.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "import_feeds",
-            "description": "Add several feeds at once and give the ones already watched the listed title and script. Removes nothing. Feeds that cannot be imported are reported under `skipped`.",
+            "description": "Add several feeds at once and give the ones already watched the listed title, folder and script. Removes nothing. Feeds that cannot be imported are reported under `skipped`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -213,7 +222,7 @@ fn tool_definitions() -> Value {
                         "maxItems": MAX_WATCHLIST_FEEDS,
                         "items": {
                             "type": "object",
-                            "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "script": script },
+                            "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "folder": folder, "script": script },
                             "required": ["url"],
                         },
                     },
@@ -297,6 +306,7 @@ async fn list_feeds() -> laravel::Result<ToolOutcome> {
             json!({
                 "id": feed.id,
                 "title": feed.title,
+                "folder": feed.folder,
                 "url": feed.url,
                 "site_url": feed.site_url,
                 "script": feed.script,
@@ -317,6 +327,7 @@ async fn list_feeds() -> laravel::Result<ToolOutcome> {
 struct AddFeed {
     url: String,
     title: Option<String>,
+    folder: Option<String>,
     script: Option<String>,
     #[serde(default)]
     collects: Collects,
@@ -336,6 +347,7 @@ async fn add_feed(arguments: AddFeed) -> laravel::Result<ToolOutcome> {
         input: &arguments.url,
         collects: arguments.collects,
         title: arguments.title.as_deref(),
+        folder: arguments.folder.as_deref(),
         script: arguments.script,
         credentials,
     };
@@ -402,6 +414,7 @@ async fn preview_script(arguments: PreviewScript) -> laravel::Result<ToolOutcome
 struct UpdateFeed {
     feed_id: i64,
     title: Option<String>,
+    folder: Option<String>,
     script: Option<String>,
     collects: Option<Collects>,
     paused: Option<bool>,
@@ -426,6 +439,7 @@ async fn update_feed(arguments: UpdateFeed) -> laravel::Result<ToolOutcome> {
     };
     let changes = FeedChanges {
         title: arguments.title.as_deref(),
+        folder: arguments.folder.as_deref(),
         script: arguments.script.or_else(|| feed.script.clone()),
         collects: arguments.collects,
         credentials,
@@ -556,6 +570,7 @@ fn feed_summary(feed: &Feed, refresh: Option<&Refresh>) -> Value {
     json!({
         "id": feed.id,
         "title": feed.title,
+        "folder": feed.folder,
         "url": feed.url,
         "collects": github_releases::watched(&feed.url).map(|(_, collects)| collects),
         "script": feed.script,

@@ -492,7 +492,7 @@ async fn the_demo_data_can_be_seeded_twice(app: Application) {
     app.seed(app::seeders::database).await;
     app.seed(app::seeders::database).await;
 
-    app.assert_database_count("feeds", 8).await;
+    app.assert_database_count("feeds", 9).await;
     app.assert_database_count("entries", 3).await;
     app.assert_database_has(
         "feeds",

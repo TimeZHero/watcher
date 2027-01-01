@@ -17,6 +17,7 @@ pub struct EntryFilters {
 struct FeedLink {
     id: i64,
     title: String,
+    folder: Option<String>,
     unread: u64,
     has_error: bool,
     is_paused: bool,
@@ -51,6 +52,7 @@ pub async fn index(Query(filters): Query<EntryFilters>) -> laravel::Result<Page>
             has_error: feed.last_error.is_some(),
             is_paused: feed.paused_at.is_some(),
             title: feed.title,
+            folder: feed.folder,
         })
         .collect();
     let total_unread: u64 = feeds.iter().map(|feed| feed.unread).sum();

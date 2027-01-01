@@ -10,7 +10,7 @@
         "contributors": [],
         "reviewer": "",
         "diagramTop": 1,
-        "threatTop": 28,
+        "threatTop": 38,
         "diagrams": [
             {
                 "id": 0,
@@ -301,8 +301,8 @@
                                     "status": "Open",
                                     "severity": "Low",
                                     "type": "Denial of service",
-                                    "description": "Releases come from GitHub's API without a token: 60 requests an hour per IP, shared with everything else on the machine's address.",
-                                    "mitigation": "Accepted: no token is stored, by decision. A limited feed keeps its entries, shows why, and recovers on a later refresh; the automatic refresh spends one request per repository every 6 hours, so only repeated manual refreshes can reach the limit. Saving a feed fetches it at most once. An unchanged answer (304) still counts against the limit without a token.",
+                                    "description": "Releases and issues come from GitHub's API without a token: 60 requests an hour per IP, shared with everything else on the machine's address.",
+                                    "mitigation": "Accepted: no token is stored, by decision. A limited feed keeps its entries, shows why, and recovers on a later refresh; the automatic refresh spends one request per repository or issue every 6 hours, so only repeated manual refreshes can reach the limit. Saving a feed fetches it at most once. An unchanged answer (304) still counts against the limit without a token.",
                                     "modelType": "STRIDE",
                                     "new": false,
                                     "number": 7,
@@ -388,12 +388,12 @@
                                 },
                                 {
                                     "id": "407b5488-a507-4ab0-ae6c-b07ea3f03ed0",
-                                    "title": "Theme choice in localStorage",
+                                    "title": "Theme and closed folders in localStorage",
                                     "status": "Mitigated",
                                     "severity": "Low",
                                     "type": "Information disclosure",
-                                    "description": "The light or dark choice is the only thing the pages store in the browser.",
-                                    "mitigation": "The value is read back only if it is exactly 'light' or 'dark' and is used as an attribute value, never as markup. It holds nothing about feeds or entries.",
+                                    "description": "The light or dark choice and the names of the folders closed in the lists are the only things the pages store in the browser.",
+                                    "mitigation": "The theme is read back only if it is exactly 'light' or 'dark' and is used as an attribute value, never as markup. Closed folders are read back only as a list of strings and are only compared with folder names, never shown. They hold the owner's own folder names, on a loopback origin, and nothing about feeds or entries.",
                                     "modelType": "STRIDE",
                                     "new": false,
                                     "number": 14,
@@ -475,6 +475,32 @@
                                     "modelType": "STRIDE",
                                     "new": false,
                                     "number": 34,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "afe140ce-2554-498b-a09a-a577d5d715a3",
+                                    "title": "GitHub issue addresses and answers",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "An issue or pull request is watched from an address the owner pastes, and its title, labels and text are written by anyone on GitHub.",
+                                    "mitigation": "The request address is built by the server on api.github.com from an owner and repository limited to slug characters and a whole number, and goes through the same guarded fetch as any feed. The answer is parsed into a strict shape, its page link is kept only under https://github.com/, its text is sanitized when stored and everything else is rendered as text.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 36,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "617cc5b8-e7c7-4e00-9817-781620bd343b",
+                                    "title": "Folder names",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Tampering",
+                                    "description": "A folder name is free text from a form, an imported file or an agent.",
+                                    "mitigation": "At most 100 characters, bound as a query value and rendered as text.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 37,
                                     "score": ""
                                 }
                             ],
@@ -642,6 +668,19 @@
                                     "modelType": "STRIDE",
                                     "new": false,
                                     "number": 19,
+                                    "score": ""
+                                },
+                                {
+                                    "id": "969584c7-84a4-4af7-a997-c3d447964636",
+                                    "title": "Scripts tried while typing",
+                                    "status": "Mitigated",
+                                    "severity": "Low",
+                                    "type": "Denial of service",
+                                    "description": "The edit page sends the unsaved script and the expression under the cursor to be run after every pause in typing.",
+                                    "mitigation": "Same sandbox and limits as a saved script, on one stored entry, at most 20,000 characters each; no request leaves the machine and nothing is stored. Shown values are cut at 300 characters and rendered as text. The request needs the CSRF token and is reachable only on loopback.",
+                                    "modelType": "STRIDE",
+                                    "new": false,
+                                    "number": 38,
                                     "score": ""
                                 }
                             ],

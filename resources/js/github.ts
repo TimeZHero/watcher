@@ -7,7 +7,7 @@ export const COLLECTS_OPTIONS: { value: Collects; label: string }[] = [
     { value: 'tags', label: 'Tags' },
 ];
 
-export const COLLECTS_HINT = 'Releases are the versions a repository published with notes. Tags lists every tag.';
+export const COLLECTS_HINT = 'Published releases only, or every tag.';
 
 /** Mirrors what the server accepts as a GitHub repository, to offer the releases or tags choice while typing. */
 export function isRepository(input: string): boolean {

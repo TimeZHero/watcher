@@ -9,14 +9,14 @@ const DISCARD_PRERELEASES: &str = "// Skip release candidates, betas and alphas\
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
-    let releases = feed(
+    let mut releases = feed(
         "https://api.github.com/repos/laravel/rust/releases",
         "laravel/rust releases",
         None,
         None,
     )
     .await?;
-    let news = feed("https://example.com/news.xml", "Example news", None, None).await?;
+    let mut news = feed("https://example.com/news.xml", "Example news", None, None).await?;
     feed(
         "https://api.github.com/repos/laravel/framework/releases",
         "laravel/framework releases",
@@ -30,6 +30,23 @@ pub async fn database() -> laravel::Result<()> {
         None,
         None,
     )
+    .await?;
+    let mut issue = feed(
+        "https://api.github.com/repos/rust-lang/rust/issues/1",
+        "#1 Thread a session or semantic context through IL",
+        None,
+        None,
+    )
+    .await?;
+    for foldered in [&mut releases, &mut issue] {
+        update!(foldered {
+            folder: Some("Rust".to_owned())
+        })
+        .await?;
+    }
+    update!(news {
+        folder: Some("News".to_owned())
+    })
     .await?;
     let mut paused = feed("https://blog.rust-lang.org/feed.xml", "Rust Blog (paused)", None, None).await?;
     update!(paused {

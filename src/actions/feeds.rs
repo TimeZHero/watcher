@@ -9,6 +9,7 @@ use crate::models::{Entry, Feed};
 use crate::support::feed_credentials::{Change, Credentials, CredentialsError};
 use crate::support::feed_document::{self, FeedDocument, FeedError, FeedItem, Fetched, Validators};
 use crate::support::feed_script::{self, MAX_SCRIPT_CHARACTERS, ScriptError, ScriptFeed, ScriptOutcome};
+use crate::support::github_issues::{self, Issue};
 use crate::support::github_releases::{self, Collects, Repository};
 use crate::support::html;
 
@@ -19,8 +20,11 @@ const REFRESH_AFTER_HOURS: i64 = 6;
 const UNREACHABLE_GRACE_MINUTES: i64 = 60;
 /// How often it is tried again after that, for as long as it stays unreachable.
 const UNREACHABLE_RETRY_MINUTES: i64 = 5;
+/// A sample only has to show what a script sees, not the whole article.
+const MAX_SAMPLE_CONTENT_CHARACTERS: usize = 20_000;
 const MAX_OVERFLOW: u64 = 1_000;
 pub const MAX_WATCHLIST_FEEDS: usize = 500;
+pub const MAX_FOLDER_CHARACTERS: usize = 100;
 
 /// Every feed with its script, as exported to and imported from a file.
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -35,6 +39,9 @@ pub struct WatchlistFeed {
     pub title: Option<String>,
     #[serde(default)]
     pub script: Option<String>,
+    /// Empty for a feed in no folder. Left out of older files, which then leave a feed where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Left out of older files, which then leave a feed as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
@@ -74,6 +81,10 @@ fn typed_repository(input: &str) -> Option<Repository<'_>> {
         .trim_end_matches('/')
         .split_once('/')?;
 
+    named_repository(owner, name)
+}
+
+fn named_repository<'input>(owner: &'input str, name: &'input str) -> Option<Repository<'input>> {
     let is_slug = |part: &str| {
         !part.is_empty()
             && part
@@ -85,11 +96,38 @@ fn typed_repository(input: &str) -> Option<Repository<'_>> {
     (is_slug(owner) && is_slug(name)).then_some(Repository { owner, name })
 }
 
-/// Turns what a person types into a feed address: a feed URL as is, and a GitHub
-/// repository into the address that collects its releases or its tags.
+/// The GitHub issue or pull request a person typed, as `owner/repo#123` or the address of any of its pages.
+fn typed_issue(input: &str) -> Option<Issue<'_>> {
+    let (owner, name, number) = match input.strip_prefix("https://github.com/") {
+        Some(address) => {
+            let mut parts = address.split(['?', '#']).next()?.split('/');
+            let (owner, name, kind, number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            if !["issues", "pull"].contains(&kind) {
+                return None;
+            }
+            (owner, name, number)
+        }
+        None => {
+            let (repository, number) = input.split_once('#')?;
+            let (owner, name) = repository.split_once('/')?;
+            (owner, name, number)
+        }
+    };
+
+    Some(Issue {
+        repository: named_repository(owner, name)?,
+        number: number.parse().ok()?,
+    })
+}
+
+/// Turns what a person types into a feed address: a feed URL as is, a GitHub repository
+/// into the address that collects its releases or its tags, and an issue into its own.
 pub fn feed_url(input: &str, collects: Collects) -> Option<String> {
     let input = input.trim();
 
+    if let Some(issue) = typed_issue(input) {
+        return Some(issue.api_url());
+    }
     if let Some(repository) = typed_repository(input) {
         return Some(repository.feed_url(collects));
     }
@@ -99,7 +137,9 @@ pub fn feed_url(input: &str, collects: Collects) -> Option<String> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum WatchError {
-    #[error("Enter a feed URL starting with http:// or https://, or a GitHub repository as owner/repo.")]
+    #[error(
+        "Enter a feed URL starting with http:// or https://, a GitHub repository as owner/repo, or the address of a GitHub issue."
+    )]
     NotAnAddress,
     #[error("You're already watching that feed.")]
     AlreadyWatched,
@@ -114,11 +154,12 @@ pub enum WatchError {
 /// What a person asks for when they start watching a feed.
 #[derive(Default)]
 pub struct NewFeed<'input> {
-    /// A feed URL or a GitHub repository, as typed.
+    /// A feed URL, a GitHub repository or a GitHub issue, as typed.
     pub input: &'input str,
     pub collects: Collects,
     /// Replaces the title the feed gives itself.
     pub title: Option<&'input str>,
+    pub folder: Option<&'input str>,
     pub script: Option<String>,
     pub credentials: Option<Credentials>,
 }
@@ -132,7 +173,7 @@ pub struct Watching {
     pub refresh: Refresh,
 }
 
-/// Starts watching what a person typed: a feed URL or a GitHub repository. A repository
+/// Starts watching what a person typed: a feed URL, a GitHub repository or an issue. A repository
 /// that has never published a release is watched through its tags, whatever was asked.
 /// The feed is fetched once, and nothing is stored when it cannot be.
 pub async fn watch(new: NewFeed<'_>) -> laravel::Result<Result<Watching, WatchError>> {
@@ -156,6 +197,7 @@ pub async fn watch(new: NewFeed<'_>) -> laravel::Result<Result<Watching, WatchEr
     }
     let subscription = Subscription {
         title: new.title,
+        folder: folder_named(new.folder.unwrap_or_default(), None).await?,
         script,
         credentials: new.credentials,
     };
@@ -188,8 +230,45 @@ pub async fn watch(new: NewFeed<'_>) -> laravel::Result<Result<Watching, WatchEr
 /// What a new feed is created with, besides what its address serves.
 struct Subscription<'input> {
     title: Option<&'input str>,
+    folder: Option<String>,
     script: Option<String>,
     credentials: Option<Credentials>,
+}
+
+/// Every folder in use, alphabetically whatever the case.
+pub async fn folders() -> laravel::Result<Vec<String>> {
+    folders_except(None).await
+}
+
+async fn folders_except(feed_id: Option<i64>) -> laravel::Result<Vec<String>> {
+    let mut folders: Vec<String> = Feed::query()
+        .filter(Feed::folder.is_not_null())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|feed| Some(feed.id) != feed_id)
+        .filter_map(|feed| feed.folder)
+        .collect();
+    folders.sort_by_key(|folder| folder.to_lowercase());
+    folders.dedup();
+
+    Ok(folders)
+}
+
+/// The folder a typed name stands for, `None` when empty. A name another feed already uses in
+/// another case is that folder, so "rust" and "Rust" do not become two.
+async fn folder_named(name: &str, feed_id: Option<i64>) -> laravel::Result<Option<String>> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let name = feed_document::truncate(name, MAX_FOLDER_CHARACTERS);
+    let existing = folders_except(feed_id)
+        .await?
+        .into_iter()
+        .find(|folder| folder.to_lowercase() == name.to_lowercase());
+
+    Ok(Some(existing.unwrap_or(name)))
 }
 
 fn watchable(url: Option<String>) -> Option<String> {
@@ -232,6 +311,7 @@ async fn subscribe(
     let mut feed = create!(Feed {
         url,
         title: feed_document::truncate(&title, 255),
+        folder: subscription.folder,
         site_url: document.site_url.clone(),
         script: subscription.script,
         credentials,
@@ -277,6 +357,8 @@ pub enum EditError {
 #[derive(Default)]
 pub struct FeedChanges<'input> {
     pub title: Option<&'input str>,
+    /// Moves the feed to another folder; empty takes it out of its folder.
+    pub folder: Option<&'input str>,
     /// Replaces the script; empty removes it.
     pub script: Option<String>,
     /// For a GitHub feed: what it collects.
@@ -411,6 +493,11 @@ async fn refresh_for(feed: &mut Feed, trigger: Trigger) -> laravel::Result<Refre
 /// The validators are stored only here, with the entries they stand for: a feed whose
 /// script failed is read again next time.
 async fn apply(feed: &mut Feed, document: FeedDocument, validators: Validators) -> laravel::Result<Refresh> {
+    let document = follow_issue(feed, document).await?;
+    // Kept even when the script fails, which is when trying changes to it matters most
+    if let Some(sample) = served_sample(&document.items)? {
+        update!(feed { sample: Some(sample) }).await?;
+    }
     let outcome = match filter(&ScriptFeed::from(&*feed), feed.script.as_deref(), document) {
         Ok(outcome) => outcome,
         Err(message) => return fail(feed, message).await,
@@ -429,6 +516,78 @@ async fn apply(feed: &mut Feed, document: FeedDocument, validators: Validators) 
 
     tracing::info!(feed = feed.id, kept, discarded, "feed refreshed");
     Ok(Refresh::Completed { kept, discarded })
+}
+
+/// What a script can read that is not kept with an entry.
+pub const NOT_STORED: [&str; 2] = ["entry.categories", "entry.prerelease"];
+
+/// The entry a feed's script is tried on while it is written.
+pub struct Sample {
+    pub item: FeedItem,
+    /// Taken from the stored entries, which do not hold the `NOT_STORED` fields.
+    pub is_stored_entry: bool,
+}
+
+/// The newest entry as served or, for a feed not read since samples are kept, the newest one stored.
+pub async fn sample(feed: &Feed) -> laravel::Result<Option<Sample>> {
+    if let Some(item) = feed.sample_item() {
+        return Ok(Some(Sample {
+            item,
+            is_stored_entry: false,
+        }));
+    }
+
+    Ok(newest_entry(feed).await?.map(|entry| Sample {
+        item: FeedItem {
+            guid: entry.guid,
+            title: entry.title,
+            url: entry.url,
+            author: entry.author,
+            content: entry.content,
+            categories: Vec::new(),
+            prerelease: false,
+            published_at: entry.published_at,
+        },
+        is_stored_entry: true,
+    }))
+}
+
+async fn newest_entry(feed: &Feed) -> laravel::Result<Option<Entry>> {
+    Entry::query()
+        .filter(Entry::feed_id.eq(feed.id))
+        .order_by(Entry::published_at.desc())
+        .order_by(Entry::id.desc())
+        .first()
+        .await
+}
+
+fn served_sample(items: &[FeedItem]) -> laravel::Result<Option<String>> {
+    let Some(newest) = items.iter().max_by_key(|item| item.published_at) else {
+        return Ok(None);
+    };
+    let mut newest = newest.clone();
+    newest.content = newest
+        .content
+        .map(|content| feed_document::truncate(&content, MAX_SAMPLE_CONTENT_CHARACTERS));
+
+    Ok(Some(serde_json::to_string(&newest)?))
+}
+
+async fn follow_issue(feed: &Feed, mut document: FeedDocument) -> laravel::Result<FeedDocument> {
+    if github_issues::issue(&feed.url).is_none() {
+        return Ok(document);
+    }
+
+    let newest = newest_entry(feed).await?;
+    let newest = newest.as_ref().map(|entry| (entry.guid.as_str(), entry.published_at));
+    let seen_at = laravel::now().timestamp();
+    document.items = document
+        .items
+        .into_iter()
+        .map(|item| github_issues::follow(item, newest, seen_at))
+        .collect();
+
+    Ok(document)
 }
 
 async fn fail(feed: &mut Feed, message: String) -> laravel::Result<Refresh> {
@@ -555,7 +714,7 @@ pub async fn refresh_all() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Renames the feed, replaces its script or its credentials and, for a GitHub feed, changes
+/// Renames the feed, moves it to a folder, replaces its script or its credentials and, for a GitHub feed, changes
 /// what it collects. Nothing is saved when the script does not compile, the credentials are
 /// not usable or the feed cannot be moved. Whatever changed, the feed is fetched at most once.
 pub async fn edit(feed: &mut Feed, changes: FeedChanges<'_>) -> laravel::Result<Result<Option<Refresh>, EditError>> {
@@ -594,8 +753,13 @@ pub async fn edit(feed: &mut Feed, changes: FeedChanges<'_>) -> laravel::Result<
         .map(str::trim)
         .filter(|title| !title.is_empty())
         .map_or_else(|| feed.title.clone(), |title| feed_document::truncate(title, 255));
+    let folder = match changes.folder {
+        Some(name) => folder_named(name, Some(feed.id)).await?,
+        None => feed.folder.clone(),
+    };
     update!(feed {
         title,
+        folder,
         script,
         credentials: sealed,
     })
@@ -645,6 +809,7 @@ pub async fn export() -> laravel::Result<Watchlist> {
                 url: feed.url,
                 title: Some(feed.title),
                 script: feed.script,
+                folder: Some(feed.folder.unwrap_or_default()),
                 paused: Some(feed.paused_at.is_some()),
             })
             .collect(),
@@ -686,6 +851,7 @@ pub async fn import(watchlist: Watchlist) -> laravel::Result<Import> {
         if let Some(mut feed) = Feed::query().filter(Feed::url.eq(&url)).first().await? {
             let changes = FeedChanges {
                 title: listed.title.as_deref(),
+                folder: listed.folder.as_deref(),
                 script,
                 ..FeedChanges::default()
             };
@@ -711,6 +877,7 @@ pub async fn import(watchlist: Watchlist) -> laravel::Result<Import> {
         let title = listed.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
         let mut feed = create!(Feed {
             title: feed_document::truncate(title.unwrap_or(&url), 255),
+            folder: folder_named(listed.folder.as_deref().unwrap_or_default(), None).await?,
             url,
             script,
         })

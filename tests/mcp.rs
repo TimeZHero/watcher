@@ -294,7 +294,7 @@ async fn the_watchlist_is_exported_and_imported(app: Application) -> laravel::Re
     assert!(!is_error);
     assert_eq!(
         exported["feeds"][0],
-        json!({ "url": "https://example.com/feed.xml", "title": "Example", "script": "true", "paused": false })
+        json!({ "url": "https://example.com/feed.xml", "title": "Example", "script": "true", "folder": "", "paused": false })
     );
 
     let (imported, is_error) = call(
@@ -345,7 +345,7 @@ async fn a_preview_needs_a_feed_or_an_address_and_a_script_of_bounded_length(app
         (json!({ "script": "true" }), "Give either feed_id or url."),
         (
             json!({ "url": "not an address", "script": "true" }),
-            "Enter a feed URL starting with http:// or https://, or a GitHub repository as owner/repo.",
+            "Enter a feed URL starting with http:// or https://, a GitHub repository as owner/repo, or the address of a GitHub issue.",
         ),
         (
             json!({ "feed_id": feed.id, "script": too_long }),
@@ -473,6 +473,25 @@ async fn refreshing_a_feed_that_did_not_change_says_so(app: Application) -> lara
     assert_eq!(refreshed["last_error"], Value::Null);
     http.assert_sent(|request| request.has_header("if-none-match", "\"v1\""));
     app.assert_database_empty("entries").await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_feed_is_moved_between_folders(app: Application) -> laravel::Result<()> {
+    let feed = Feed::factory().create().await?;
+
+    let (moved, is_error) = call("update_feed", json!({ "feed_id": feed.id, "folder": "News" })).await;
+    assert!(!is_error);
+    assert_eq!(moved["folder"], "News");
+
+    call("update_feed", json!({ "feed_id": feed.id, "title": "Renamed" })).await;
+    let (listed, _) = call("list_feeds", json!({})).await;
+    assert_eq!(listed["feeds"][0]["folder"], "News");
+
+    call("update_feed", json!({ "feed_id": feed.id, "folder": "" })).await;
+    app.assert_database_has("feeds", json!({ "id": feed.id, "folder": null }))
+        .await;
 
     Ok(())
 }
