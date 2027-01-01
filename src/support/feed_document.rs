@@ -443,6 +443,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_an_atom_entry_writes_about_stays_text() {
+        for element in ["summary", "content"] {
+            let atom = format!(
+                r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Example</title><id>feed</id>
+                <updated>2026-12-26T12:00:00Z</updated><entry><id>1</id><title>Entry</title>
+                <updated>2026-12-26T12:00:00Z</updated>
+                <{element} type="html">Use &amp;lt;b&amp;gt;</{element}></entry></feed>"#
+            );
+
+            let document = read_at_noon(atom.as_bytes()).unwrap();
+
+            assert_eq!(document.items[0].content.as_deref(), Some("Use &lt;b&gt;"), "{element}");
+        }
+    }
+
+    #[test]
     fn a_feed_linking_to_itself_has_no_site() {
         let body = format!(
             r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title> </title>

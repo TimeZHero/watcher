@@ -1,6 +1,6 @@
-FROM node:24-trixie-slim AS node
+FROM node:26-trixie-slim AS node
 
-FROM rust:1.100.1-trixie
+FROM rust:1.101.0-trixie
 
 ARG USER=sail
 ARG WWWUSER=1000
